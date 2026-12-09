@@ -1,0 +1,21 @@
+import type { Metadata } from "next";
+import "./globals.css";
+import "./clinique/clinic.css";
+import { ClinicProvider } from "./clinique/clinic-provider";
+import { ClinicShell } from "./clinique/shell";
+
+export const metadata: Metadata = {
+  title: { default: "MaClinique · Tableau de bord", template: "%s · MaClinique" },
+  description: "Gestion des patients, rendez-vous et consultations pour les établissements médicaux.",
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="fr">
+      <body>
+        <ClinicProvider><ClinicShell>{children}</ClinicShell></ClinicProvider>
+      </body>
+    </html>
+  );
+}
+

@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "plugins": [{ "name": "next" }]
+  },
+  "include": ["next-env.d.ts", ".next-dev/types/**/*.ts", "**/*.ts", "**/*.tsx"]
+}

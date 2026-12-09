@@ -1,0 +1,42 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { AgendaView } from "../clinique/agenda";
+import { ConsultationsView } from "../clinique/consultations";
+import { DocumentsView } from "../clinique/documents";
+import { clinicSections, isClinicSection } from "../clinique/navigation";
+import { OperationsView } from "../clinique/operations";
+import { PatientsView } from "../clinique/patients";
+import { SettingsView } from "../clinique/settings";
+import { StocksView } from "../clinique/stocks";
+
+type SectionPageProps = {
+  params: Promise<{ module: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+export async function generateMetadata({ params }: SectionPageProps): Promise<Metadata> {
+  const { module } = await params;
+  return isClinicSection(module) ? { title: clinicSections[module] } : {};
+}
+
+export default async function SectionPage({ params, searchParams }: SectionPageProps) {
+  const { module } = await params;
+  if (!isClinicSection(module)) notFound();
+
+  const query = await searchParams;
+  const editor = query.nouveau === "1" ? "nouveau" : singleValue(query.fiche);
+
+  switch (module) {
+    case "agenda": return <AgendaView editor={editor} initialStatus={singleValue(query.statut)} />;
+    case "patients": return <PatientsView editor={editor} />;
+    case "consultations": return <ConsultationsView editor={editor} appointmentId={singleValue(query.rendezVous)} />;
+    case "operations": return <OperationsView editor={editor} />;
+    case "stocks": return <StocksView editor={editor} />;
+    case "documents": return <DocumentsView editor={editor} consultationId={singleValue(query.consultation)} />;
+    case "parametres": return <SettingsView />;
+  }
+}
+
+function singleValue(value: string | string[] | undefined) {
+  return typeof value === "string" ? value : undefined;
+}

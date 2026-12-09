@@ -1,0 +1,462 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrganizationType {
+  CABINET
+  HOSPITAL
+}
+
+enum OrganizationMemberRole {
+  ADMIN
+  DOCTOR
+  NURSE
+  SECRETARY
+  PATIENT
+}
+
+enum ParameterCategory {
+  ORGANIZATION_TYPE
+  APPOINTMENT_TYPE
+  ROOM_TYPE
+  SERVICE_TYPE
+}
+
+enum AppointmentStatus {
+  PLANNED
+  CONFIRMED
+  ARRIVED
+  IN_CONSULTATION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum AppointmentType {
+  CONSULTATION
+  OPERATION
+  FOLLOW_UP
+  CONTROL
+  URGENT
+  REMOTE
+  OTHER
+}
+
+enum ConsultationStatus {
+  DRAFT
+  VALIDATED
+}
+
+enum OperationStatus {
+  PLANNED
+  CONFIRMED
+  PREPARATION
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  POSTPONED
+}
+
+enum OperationTeamRole {
+  SURGEON
+  ANESTHESIOLOGIST
+  INSTRUMENT_NURSE
+  CIRCULATING_NURSE
+  ANESTHESIA_NURSE
+  ASSISTANT
+}
+
+enum InventoryItemType {
+  INSTRUMENT
+  DEVICE
+  PROSTHESIS
+  CONSUMABLE
+  EQUIPMENT
+}
+
+enum StockMovementType {
+  INBOUND
+  OUTBOUND
+  RESERVATION
+  RELEASE
+  ADJUSTMENT
+}
+
+model User {
+  id                String               @id @default(uuid()) @db.Uuid
+  email             String               @unique
+  displayName       String
+  passwordHash      String?
+  isPlatformAdmin   Boolean              @default(false)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  organizationLinks OrganizationMember[]
+  doctorProfile     Doctor?
+  nurseProfile      Nurse?
+  auditEvents       AuditEvent[]
+  refreshTokens     RefreshToken[]
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  tokenHash String    @unique
+  userId    String    @db.Uuid
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+}
+
+model Organization {
+  id             String                @id @default(uuid()) @db.Uuid
+  name           String
+  type           OrganizationType
+  isActive       Boolean               @default(true)
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  members        OrganizationMember[]
+  departments    Department[]
+  rooms          Room[]
+  patientLinks   PatientOrganization[]
+  appointments   Appointment[]
+  consultations  Consultation[]
+  operations     Operation[]
+  inventoryItems InventoryItem[]
+  auditEvents    AuditEvent[]
+  parameters     Parameter[]
+}
+
+model Parameter {
+  id             String            @id @default(uuid()) @db.Uuid
+  category       ParameterCategory
+  code           String
+  label          String
+  description    String?
+  organizationId String?           @db.Uuid
+  isActive       Boolean           @default(true)
+  sortOrder      Int               @default(0)
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@unique([category, code, organizationId])
+  @@index([category, organizationId, isActive])
+}
+
+model OrganizationMember {
+  id             String                 @id @default(uuid()) @db.Uuid
+  organizationId String                 @db.Uuid
+  userId         String                 @db.Uuid
+  role           OrganizationMemberRole
+  active         Boolean                @default(true)
+  organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId, role])
+  @@index([userId])
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  label       String
+  description String?
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  roleLinks   RolePermission[]
+}
+
+model RolePermission {
+  id           String       @id @default(uuid()) @db.Uuid
+  role         OrganizationMemberRole
+  permissionId String       @db.Uuid
+  permission   Permission   @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime     @default(now())
+  @@unique([role, permissionId])
+  @@index([role])
+}
+
+model Doctor {
+  id            String          @id @default(uuid()) @db.Uuid
+  userId        String          @unique @db.Uuid
+  licenseNumber String?
+  specialty     String?
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appointments  Appointment[]
+  consultations Consultation[]
+  operations    Operation[]     @relation("ResponsibleDoctor")
+  teamEntries   OperationTeam[]
+}
+
+model Nurse {
+  id          String          @id @default(uuid()) @db.Uuid
+  userId      String          @unique @db.Uuid
+  department  String?
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamEntries OperationTeam[]
+}
+
+model Department {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  name           String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  appointments   Appointment[]
+  operations     Operation[]
+
+  @@unique([organizationId, name])
+}
+
+model Room {
+  id              String        @id @default(uuid()) @db.Uuid
+  organizationId  String        @db.Uuid
+  code            String
+  name            String
+  type            String        @default("CONSULTATION")
+  isOperatingRoom Boolean       @default(false)
+  isActive        Boolean       @default(true)
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  appointments    Appointment[]
+  operations      Operation[]
+
+  @@unique([organizationId, code])
+  @@unique([organizationId, name])
+}
+
+model Patient {
+  id            String                @id @default(uuid()) @db.Uuid
+  firstName     String
+  lastName      String
+  cin           String?               @unique
+  passportCode  String?               @unique
+  phone         String?
+  dateOfBirth   DateTime?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  organizations PatientOrganization[]
+  appointments  Appointment[]
+  consultations Consultation[]
+  operations    Operation[]
+}
+
+model PatientOrganization {
+  id             String       @id @default(uuid()) @db.Uuid
+  patientId      String       @db.Uuid
+  organizationId String       @db.Uuid
+  reference      String?
+  patient        Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([patientId, organizationId])
+}
+
+model Appointment {
+  id             String            @id @default(uuid()) @db.Uuid
+  organizationId String            @db.Uuid
+  patientId      String            @db.Uuid
+  doctorId       String            @db.Uuid
+  departmentId   String?           @db.Uuid
+  roomId         String?           @db.Uuid
+  startsAt       DateTime
+  endsAt         DateTime
+  status         AppointmentStatus @default(PLANNED)
+  type           AppointmentType   @default(CONSULTATION)
+  reason         String?
+  description    String?
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  patient        Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  doctor         Doctor            @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  department     Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  room           Room?             @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  consultation   Consultation?
+  prescriptions  Prescription[]
+
+  @@index([organizationId, startsAt])
+  @@index([doctorId, startsAt])
+}
+
+model Consultation {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @db.Uuid
+  patientId      String             @db.Uuid
+  doctorId       String             @db.Uuid
+  appointmentId  String?            @unique @db.Uuid
+  status         ConsultationStatus @default(DRAFT)
+  notes          String?
+  diagnosis      String?
+  createdAt      DateTime           @default(now())
+  validatedAt    DateTime?
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  patient        Patient            @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  doctor         Doctor             @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  appointment    Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  prescriptions  Prescription[]
+  operations     Operation[]
+}
+
+model Prescription {
+  id             String             @id @default(uuid()) @db.Uuid
+  consultationId String             @db.Uuid
+  appointmentId  String?            @db.Uuid
+  validatedAt    DateTime?
+  consultation   Consultation       @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  appointment    Appointment?      @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  items          PrescriptionItem[]
+
+  @@index([appointmentId])
+}
+
+model Medication {
+  id                   String                @id @default(uuid()) @db.Uuid
+  name                 String
+  form                 String?
+  strength             String?
+  prescriptionItems    PrescriptionItem[]
+  operationMedications OperationMedication[]
+  stockLots            StockLot[]
+}
+
+model PrescriptionItem {
+  id             String       @id @default(uuid()) @db.Uuid
+  prescriptionId String       @db.Uuid
+  medicationId   String?      @db.Uuid
+  freeText       String?
+  dosage         String?
+  frequency      String?
+  duration       String?
+  instructions   String?
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medication     Medication?  @relation(fields: [medicationId], references: [id], onDelete: SetNull)
+}
+
+model Operation {
+  id                  String                @id @default(uuid()) @db.Uuid
+  organizationId      String                @db.Uuid
+  patientId           String                @db.Uuid
+  consultationId      String?               @db.Uuid
+  responsibleDoctorId String                @db.Uuid
+  departmentId        String?               @db.Uuid
+  roomId              String?               @db.Uuid
+  title               String
+  indication          String?
+  scheduledStart      DateTime
+  scheduledEnd        DateTime
+  actualStart         DateTime?
+  actualEnd           DateTime?
+  status              OperationStatus       @default(PLANNED)
+  report              String?
+  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  patient             Patient               @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  consultation        Consultation?         @relation(fields: [consultationId], references: [id], onDelete: SetNull)
+  responsibleDoctor   Doctor                @relation("ResponsibleDoctor", fields: [responsibleDoctorId], references: [id], onDelete: Restrict)
+  department          Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  room                Room?                 @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  team                OperationTeam[]
+  materials           OperationMaterial[]
+  medications         OperationMedication[]
+
+  @@index([organizationId, scheduledStart])
+  @@index([roomId, scheduledStart])
+}
+
+model OperationTeam {
+  id          String            @id @default(uuid()) @db.Uuid
+  operationId String            @db.Uuid
+  doctorId    String?           @db.Uuid
+  nurseId     String?           @db.Uuid
+  role        OperationTeamRole
+  joinedAt    DateTime?
+  leftAt      DateTime?
+  operation   Operation         @relation(fields: [operationId], references: [id], onDelete: Cascade)
+  doctor      Doctor?           @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  nurse       Nurse?            @relation(fields: [nurseId], references: [id], onDelete: Restrict)
+}
+
+model InventoryItem {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  name           String
+  type           InventoryItemType
+  unit           String
+  trackLot       Boolean             @default(false)
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  materials      OperationMaterial[]
+  stockLots      StockLot[]
+
+  @@unique([organizationId, name])
+}
+
+model StockLot {
+  id                   String                @id @default(uuid()) @db.Uuid
+  inventoryItemId      String?               @db.Uuid
+  medicationId         String?               @db.Uuid
+  lotNumber            String?
+  expiresAt            DateTime?
+  quantity             Decimal               @db.Decimal(12, 3)
+  inventoryItem        InventoryItem?        @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+  medication           Medication?           @relation(fields: [medicationId], references: [id], onDelete: Restrict)
+  movements            StockMovement[]
+  operationMaterials   OperationMaterial[]
+  operationMedications OperationMedication[]
+
+  @@index([inventoryItemId, expiresAt])
+  @@index([medicationId, expiresAt])
+}
+
+model OperationMaterial {
+  id              String        @id @default(uuid()) @db.Uuid
+  operationId     String        @db.Uuid
+  inventoryItemId String        @db.Uuid
+  plannedQuantity Decimal       @db.Decimal(12, 3)
+  usedQuantity    Decimal?      @db.Decimal(12, 3)
+  stockLotId      String?       @db.Uuid
+  operation       Operation     @relation(fields: [operationId], references: [id], onDelete: Cascade)
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+  stockLot        StockLot?     @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
+}
+
+model OperationMedication {
+  id              String     @id @default(uuid()) @db.Uuid
+  operationId     String     @db.Uuid
+  medicationId    String     @db.Uuid
+  plannedQuantity Decimal    @db.Decimal(12, 3)
+  administeredQty Decimal?   @db.Decimal(12, 3)
+  dosage          String?
+  route           String?
+  administeredAt  DateTime?
+  stockLotId      String?    @db.Uuid
+  operation       Operation  @relation(fields: [operationId], references: [id], onDelete: Cascade)
+  medication      Medication @relation(fields: [medicationId], references: [id], onDelete: Restrict)
+  stockLot        StockLot?  @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
+}
+
+model StockMovement {
+  id         String            @id @default(uuid()) @db.Uuid
+  stockLotId String            @db.Uuid
+  type       StockMovementType
+  quantity   Decimal           @db.Decimal(12, 3)
+  reason     String?
+  createdAt  DateTime          @default(now())
+  stockLot   StockLot          @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
+}
+
+model AuditEvent {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String?       @db.Uuid
+  userId         String?       @db.Uuid
+  action         String
+  entityType     String
+  entityId       String
+  createdAt      DateTime      @default(now())
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([entityType, entityId])
+}

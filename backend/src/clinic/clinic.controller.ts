@@ -1,0 +1,31 @@
+import { Body, Controller, Get, Param, ParseUUIDPipe, Put, Req, UseGuards } from "@nestjs/common";
+import type { Request } from "express";
+import { AuthGuard } from "../auth/auth.guard";
+import type { AuthUser } from "../auth/auth.types";
+import { permissions } from "../auth/permissions";
+import { ClinicService } from "./clinic.service";
+
+@Controller("clinic")
+@UseGuards(AuthGuard)
+export class ClinicController {
+  constructor(private readonly clinicService: ClinicService) {}
+
+  /** Read-only context used by the web client after authentication is added. */
+  @Get("context/:organizationId")
+  getContext(@Param("organizationId", new ParseUUIDPipe()) organizationId: string, @Req() request: Request & { user?: AuthUser }) {
+    this.requireReadAccess(request.user);
+    if (request.user?.organizationId !== organizationId && !request.user?.isPlatformAdmin) return this.clinicService.forbidden();
+    return this.clinicService.getContext(organizationId, request.user);
+  }
+
+  @Put("context/:organizationId")
+  saveContext(@Param("organizationId", new ParseUUIDPipe()) organizationId: string, @Body() payload: unknown, @Req() request: Request & { user?: AuthUser }) {
+    if (!request.user?.isPlatformAdmin && !request.user?.permissions.includes(permissions.PATIENTS_WRITE)) return this.clinicService.forbidden();
+    if (request.user?.organizationId !== organizationId) return this.clinicService.forbidden();
+    return this.clinicService.saveContext(organizationId, payload);
+  }
+
+  private requireReadAccess(user?: AuthUser) {
+    if (!user?.isPlatformAdmin && !user?.permissions.some((permission) => permission.endsWith(":read") || permission.endsWith(":write"))) return this.clinicService.forbidden();
+  }
+}
