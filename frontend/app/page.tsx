@@ -17,7 +17,6 @@ export default function DashboardPage() {
         <div>
           <p className="eyebrow">{formatDay(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
           <h1>Tableau de bord</h1>
-          <p className="subheading">{clinic?.data.organization.name ? `${clinic.data.organization.name} · ${clinic.data.organization.city}` : "Aucune donnée d’établissement renseignée pour le moment"}</p>
         </div>
         <Link className="primary-button" href="/agenda?nouveau=1"><Plus size={18} /> Nouveau rendez-vous</Link>
       </div>
@@ -28,35 +27,37 @@ export default function DashboardPage() {
 
 const emptyClinicData: ClinicData = {
   organization: { name: "", city: "", type: "CABINET" },
-  doctors: [], nurses: [], departments: [], rooms: [], patients: [], appointments: [],
+  doctors: [], nurses: [], departments: [], rooms: [], patients: [], medicalRecords: [], appointments: [],
   consultations: [], operations: [], inventory: [], stockMovements: [], documents: [],
 };
 
 function DashboardActivity({ data, today }: { data: ClinicData; today: string }) {
   const appointments = data.appointments.filter((entry) => entry.date === today && isAppointmentScheduled(entry.status)).sort(bySchedule);
+  const upcomingAppointments = data.appointments.filter((entry) => entry.date >= today && isAppointmentScheduled(entry.status) && entry.status !== "COMPLETED").sort(bySchedule);
   const waiting = appointments.filter((entry) => entry.status === "ARRIVED");
+  const upcomingControls = data.appointments.filter((entry) => entry.date >= today && entry.type === "CONTROL" && isAppointmentScheduled(entry.status) && entry.status !== "COMPLETED").sort(bySchedule);
   const validated = data.consultations.filter((entry) => entry.validatedAt && clinicDay(new Date(entry.validatedAt)) === today);
   const operations = data.operations.filter((entry) => entry.date >= today && isOperationScheduled(entry.status) && entry.status !== "COMPLETED").sort(bySchedule);
 
   return (
     <>
       <div className="metric-grid">
-        <MetricCard Icon={CalendarDays} label="Rendez-vous aujourd’hui" value={appointments.length} tone="teal" href="/agenda" />
-        <MetricCard Icon={Users} label="Patients en attente" value={waiting.length} tone="amber" href="/agenda?statut=ARRIVED" />
-        <MetricCard Icon={ClipboardList} label="Consultations validées aujourd’hui" value={validated.length} tone="blue" href="/consultations" />
-        <MetricCard Icon={Stethoscope} label="Opérations à venir" value={operations.length} tone="violet" href="/operations" />
+        <MetricCard Icon={CalendarDays} label="Rendez-vous aujourd’hui" context="Sur la journée" value={appointments.length} tone="teal" href={`/agenda?jour=${today}`} />
+        <MetricCard Icon={Users} label="Patients en attente" context="À prendre en charge" value={waiting.length} tone="amber" href={`/agenda?jour=${today}&statut=ARRIVED`} />
+        <MetricCard Icon={ClipboardList} label="Consultations validées" context="Aujourd’hui" value={validated.length} tone="blue" href="/consultations" />
+        <MetricCard Icon={Stethoscope} label="Opérations à venir" context="Planning futur" value={operations.length} tone="violet" href="/operations" />
       </div>
 
       <div className="dashboard-grid">
         <section className="panel agenda-panel">
-          <div className="panel-heading"><h2>Agenda du jour</h2><Link className="quiet-button" href="/agenda">Voir l’agenda <ChevronRight size={16} /></Link></div>
-          {appointments.length ? (
+          <div className="panel-heading"><h2>Prochains rendez-vous</h2><Link className="quiet-button" href={`/agenda?jour=${today}`}>Voir l’agenda <ChevronRight size={16} /></Link></div>
+          {upcomingAppointments.length ? (
             <div className="appointment-list">
-              {appointments.slice(0, 5).map((entry) => {
+              {upcomingAppointments.slice(0, 4).map((entry) => {
                 const name = patientName(data.patients, entry.patientId);
                 return (
                   <Link className="appointment-row" href={`/agenda?fiche=${entry.id}`} key={entry.id}>
-                    <span className="time-block"><Clock3 size={14} /><b>{entry.startTime}</b></span>
+                    <span className="time-block"><Clock3 size={14} /><small>{formatDay(entry.date, { day: "numeric", month: "short" })}</small><b>{entry.startTime}</b></span>
                     <span className="patient-initials" aria-hidden="true">{name.split(" ").slice(0, 2).map((part) => part[0]).join("")}</span>
                     <span className="appointment-info"><strong>{name}</strong><span>{[entry.reason, recordName(data.doctors, entry.doctorId)].filter(Boolean).join(" · ")}</span></span>
                     <StatusPill {...appointmentStatuses[entry.status]} />
@@ -65,7 +66,7 @@ function DashboardActivity({ data, today }: { data: ClinicData; today: string })
                 );
               })}
             </div>
-          ) : <EmptyState>Aucun rendez-vous prévu aujourd’hui.</EmptyState>}
+          ) : <EmptyState>Aucun prochain rendez-vous.</EmptyState>}
         </section>
 
         <section className="panel operations-panel">
@@ -90,14 +91,14 @@ function DashboardActivity({ data, today }: { data: ClinicData; today: string })
 
       <div className="bottom-grid">
         <section className="panel waiting-panel">
-          <div className="panel-heading"><h2>File d’attente</h2><Link className="quiet-button" href="/agenda?statut=ARRIVED">Gérer la file <ChevronRight size={16} /></Link></div>
-          {waiting.length ? (
+          <div className="panel-heading"><h2>Contrôles à venir</h2><Link className="quiet-button" href="/agenda">Voir l’agenda <ChevronRight size={16} /></Link></div>
+          {upcomingControls.length ? (
             <ul className="waiting-list">
-              {waiting.slice(0, 4).map((entry) => (
-                <li key={entry.id}><Link className="record-link" href={`/agenda?fiche=${entry.id}`}>{patientName(data.patients, entry.patientId)}</Link><span>{entry.startTime}</span></li>
+              {upcomingControls.slice(0, 4).map((entry) => (
+                <li key={entry.id}><Link className="record-link" href={`/agenda?fiche=${entry.id}`}>{patientName(data.patients, entry.patientId)}</Link><span>{formatDay(entry.date, { day: "numeric", month: "short" })} · {entry.startTime}</span></li>
               ))}
             </ul>
-          ) : <EmptyState>Aucun patient en attente.</EmptyState>}
+          ) : <EmptyState>Aucun contrôle à venir.</EmptyState>}
         </section>
 
         <section className="panel quick-panel">
@@ -113,12 +114,11 @@ function DashboardActivity({ data, today }: { data: ClinicData; today: string })
   );
 }
 
-function MetricCard({ Icon, label, value, tone, href }: { Icon: LucideIcon; label: string; value: number; tone: string; href: string }) {
+function MetricCard({ Icon, label, context, value, tone, href }: { Icon: LucideIcon; label: string; context: string; value: number; tone: string; href: string }) {
   return (
     <Link href={href} className="metric-card">
-      <span className={`metric-icon ${tone}`}><Icon size={19} /></span>
-      <p>{label}</p>
-      <div className="metric-value">{value}</div>
+      <span className="metric-card-top"><span className="metric-card-heading"><span className={`metric-icon ${tone}`}><Icon size={19} /></span><p className="metric-label">{label}</p></span><ChevronRight size={16} className="metric-card-chevron" aria-hidden="true" /></span>
+      <div className="metric-card-bottom"><strong className="metric-value">{value}</strong><span className={`metric-context ${tone}`}>{context}</span></div>
     </Link>
   );
 }

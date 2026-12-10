@@ -7,86 +7,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum OrganizationType {
-  CABINET
-  HOSPITAL
-}
-
-enum OrganizationMemberRole {
-  ADMIN
-  DOCTOR
-  NURSE
-  SECRETARY
-  PATIENT
-}
-
-enum ParameterCategory {
-  ORGANIZATION_TYPE
-  APPOINTMENT_TYPE
-  ROOM_TYPE
-  SERVICE_TYPE
-}
-
-enum AppointmentStatus {
-  PLANNED
-  CONFIRMED
-  ARRIVED
-  IN_CONSULTATION
-  COMPLETED
-  CANCELLED
-  NO_SHOW
-}
-
-enum AppointmentType {
-  CONSULTATION
-  OPERATION
-  FOLLOW_UP
-  CONTROL
-  URGENT
-  REMOTE
-  OTHER
-}
-
-enum ConsultationStatus {
-  DRAFT
-  VALIDATED
-}
-
-enum OperationStatus {
-  PLANNED
-  CONFIRMED
-  PREPARATION
-  IN_PROGRESS
-  COMPLETED
-  CANCELLED
-  POSTPONED
-}
-
-enum OperationTeamRole {
-  SURGEON
-  ANESTHESIOLOGIST
-  INSTRUMENT_NURSE
-  CIRCULATING_NURSE
-  ANESTHESIA_NURSE
-  ASSISTANT
-}
-
-enum InventoryItemType {
-  INSTRUMENT
-  DEVICE
-  PROSTHESIS
-  CONSUMABLE
-  EQUIPMENT
-}
-
-enum StockMovementType {
-  INBOUND
-  OUTBOUND
-  RESERVATION
-  RELEASE
-  ADJUSTMENT
-}
-
 model User {
   id                String               @id @default(uuid()) @db.Uuid
   email             String               @unique
@@ -95,10 +15,10 @@ model User {
   isPlatformAdmin   Boolean              @default(false)
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
-  organizationLinks OrganizationMember[]
+  auditEvents       AuditEvent[]
   doctorProfile     Doctor?
   nurseProfile      Nurse?
-  auditEvents       AuditEvent[]
+  organizationLinks OrganizationMember[]
   refreshTokens     RefreshToken[]
 }
 
@@ -110,6 +30,7 @@ model RefreshToken {
   revokedAt DateTime?
   createdAt DateTime  @default(now())
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, expiresAt])
 }
 
@@ -120,16 +41,17 @@ model Organization {
   isActive       Boolean               @default(true)
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
-  members        OrganizationMember[]
-  departments    Department[]
-  rooms          Room[]
-  patientLinks   PatientOrganization[]
   appointments   Appointment[]
-  consultations  Consultation[]
-  operations     Operation[]
-  inventoryItems InventoryItem[]
   auditEvents    AuditEvent[]
+  consultations  Consultation[]
+  departments    Department[]
+  inventoryItems InventoryItem[]
+  operations     Operation[]
+  members        OrganizationMember[]
   parameters     Parameter[]
+  patientLinks   PatientOrganization[]
+  medicalRecords MedicalRecord[]
+  rooms          Room[]
 }
 
 model Parameter {
@@ -141,9 +63,9 @@ model Parameter {
   organizationId String?           @db.Uuid
   isActive       Boolean           @default(true)
   sortOrder      Int               @default(0)
-  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([category, code, organizationId])
   @@index([category, organizationId, isActive])
@@ -173,11 +95,12 @@ model Permission {
 }
 
 model RolePermission {
-  id           String       @id @default(uuid()) @db.Uuid
+  id           String                 @id @default(uuid()) @db.Uuid
   role         OrganizationMemberRole
-  permissionId String       @db.Uuid
-  permission   Permission   @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-  createdAt    DateTime     @default(now())
+  permissionId String                 @db.Uuid
+  createdAt    DateTime               @default(now())
+  permission   Permission             @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
   @@unique([role, permissionId])
   @@index([role])
 }
@@ -187,11 +110,12 @@ model Doctor {
   userId        String          @unique @db.Uuid
   licenseNumber String?
   specialty     String?
-  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   appointments  Appointment[]
   consultations Consultation[]
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   operations    Operation[]     @relation("ResponsibleDoctor")
   teamEntries   OperationTeam[]
+  medicalRecords MedicalRecord[]
 }
 
 model Nurse {
@@ -206,8 +130,8 @@ model Department {
   id             String        @id @default(uuid()) @db.Uuid
   organizationId String        @db.Uuid
   name           String
-  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   appointments   Appointment[]
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   operations     Operation[]
 
   @@unique([organizationId, name])
@@ -221,9 +145,9 @@ model Room {
   type            String        @default("CONSULTATION")
   isOperatingRoom Boolean       @default(false)
   isActive        Boolean       @default(true)
-  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   appointments    Appointment[]
   operations      Operation[]
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, code])
   @@unique([organizationId, name])
@@ -237,12 +161,14 @@ model Patient {
   passportCode  String?               @unique
   phone         String?
   dateOfBirth   DateTime?
+    isArchived    Boolean               @default(false)
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
-  organizations PatientOrganization[]
   appointments  Appointment[]
   consultations Consultation[]
   operations    Operation[]
+  medicalRecords MedicalRecord[]
+  organizations PatientOrganization[]
 }
 
 model PatientOrganization {
@@ -250,10 +176,28 @@ model PatientOrganization {
   patientId      String       @db.Uuid
   organizationId String       @db.Uuid
   reference      String?
-  patient        Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  patient        Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
 
   @@unique([patientId, organizationId])
+}
+
+model MedicalRecord {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  patientId      String         @db.Uuid
+  doctorId       String         @db.Uuid
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  patient        Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctor         Doctor         @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  appointments   Appointment[]
+  consultations  Consultation[]
+
+  @@unique([organizationId, patientId, doctorId])
+  @@index([patientId])
+  @@index([doctorId])
 }
 
 model Appointment {
@@ -269,12 +213,15 @@ model Appointment {
   type           AppointmentType   @default(CONSULTATION)
   reason         String?
   description    String?
-  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  patient        Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
-  doctor         Doctor            @relation(fields: [doctorId], references: [id], onDelete: Restrict)
-  department     Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  room           Room?             @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  medicalRecordId String?           @db.Uuid
+  department     Department?       @relation(fields: [departmentId], references: [id])
+  doctor         Doctor            @relation(fields: [doctorId], references: [id])
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  patient        Patient           @relation(fields: [patientId], references: [id])
+  room           Room?             @relation(fields: [roomId], references: [id])
   consultation   Consultation?
+  operation      Operation?
+  medicalRecord  MedicalRecord?    @relation(fields: [medicalRecordId], references: [id], onDelete: SetNull)
   prescriptions  Prescription[]
 
   @@index([organizationId, startsAt])
@@ -287,17 +234,21 @@ model Consultation {
   patientId      String             @db.Uuid
   doctorId       String             @db.Uuid
   appointmentId  String?            @unique @db.Uuid
+  medicalRecordId String?           @db.Uuid
   status         ConsultationStatus @default(DRAFT)
   notes          String?
   diagnosis      String?
   createdAt      DateTime           @default(now())
   validatedAt    DateTime?
-  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  patient        Patient            @relation(fields: [patientId], references: [id], onDelete: Restrict)
-  doctor         Doctor             @relation(fields: [doctorId], references: [id], onDelete: Restrict)
-  appointment    Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
-  prescriptions  Prescription[]
+  appointment    Appointment?       @relation(fields: [appointmentId], references: [id])
+  medicalRecord  MedicalRecord?    @relation(fields: [medicalRecordId], references: [id], onDelete: SetNull)
+  doctor         Doctor             @relation(fields: [doctorId], references: [id])
+  organization   Organization       @relation(fields: [organizationId], references: [id])
+  patient        Patient            @relation(fields: [patientId], references: [id])
   operations     Operation[]
+  prescriptions  Prescription[]
+
+  @@index([medicalRecordId])
 }
 
 model Prescription {
@@ -305,8 +256,8 @@ model Prescription {
   consultationId String             @db.Uuid
   appointmentId  String?            @db.Uuid
   validatedAt    DateTime?
+  appointment    Appointment?       @relation(fields: [appointmentId], references: [id])
   consultation   Consultation       @relation(fields: [consultationId], references: [id], onDelete: Cascade)
-  appointment    Appointment?      @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
   items          PrescriptionItem[]
 
   @@index([appointmentId])
@@ -317,8 +268,8 @@ model Medication {
   name                 String
   form                 String?
   strength             String?
-  prescriptionItems    PrescriptionItem[]
   operationMedications OperationMedication[]
+  prescriptionItems    PrescriptionItem[]
   stockLots            StockLot[]
 }
 
@@ -331,14 +282,15 @@ model PrescriptionItem {
   frequency      String?
   duration       String?
   instructions   String?
+  medication     Medication?  @relation(fields: [medicationId], references: [id])
   prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
-  medication     Medication?  @relation(fields: [medicationId], references: [id], onDelete: SetNull)
 }
 
 model Operation {
   id                  String                @id @default(uuid()) @db.Uuid
   organizationId      String                @db.Uuid
   patientId           String                @db.Uuid
+  appointmentId       String?               @unique @db.Uuid
   consultationId      String?               @db.Uuid
   responsibleDoctorId String                @db.Uuid
   departmentId        String?               @db.Uuid
@@ -351,15 +303,16 @@ model Operation {
   actualEnd           DateTime?
   status              OperationStatus       @default(PLANNED)
   report              String?
-  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  patient             Patient               @relation(fields: [patientId], references: [id], onDelete: Restrict)
-  consultation        Consultation?         @relation(fields: [consultationId], references: [id], onDelete: SetNull)
-  responsibleDoctor   Doctor                @relation("ResponsibleDoctor", fields: [responsibleDoctorId], references: [id], onDelete: Restrict)
-  department          Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  room                Room?                 @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  team                OperationTeam[]
+  consultation        Consultation?         @relation(fields: [consultationId], references: [id])
+  appointment         Appointment?          @relation(fields: [appointmentId], references: [id])
+  department          Department?           @relation(fields: [departmentId], references: [id])
+  organization        Organization          @relation(fields: [organizationId], references: [id])
+  patient             Patient               @relation(fields: [patientId], references: [id])
+  responsibleDoctor   Doctor                @relation("ResponsibleDoctor", fields: [responsibleDoctorId], references: [id])
+  room                Room?                 @relation(fields: [roomId], references: [id])
   materials           OperationMaterial[]
   medications         OperationMedication[]
+  team                OperationTeam[]
 
   @@index([organizationId, scheduledStart])
   @@index([roomId, scheduledStart])
@@ -373,9 +326,9 @@ model OperationTeam {
   role        OperationTeamRole
   joinedAt    DateTime?
   leftAt      DateTime?
-  operation   Operation         @relation(fields: [operationId], references: [id], onDelete: Cascade)
   doctor      Doctor?           @relation(fields: [doctorId], references: [id], onDelete: Restrict)
   nurse       Nurse?            @relation(fields: [nurseId], references: [id], onDelete: Restrict)
+  operation   Operation         @relation(fields: [operationId], references: [id], onDelete: Cascade)
 }
 
 model InventoryItem {
@@ -399,11 +352,11 @@ model StockLot {
   lotNumber            String?
   expiresAt            DateTime?
   quantity             Decimal               @db.Decimal(12, 3)
+  operationMaterials   OperationMaterial[]
+  operationMedications OperationMedication[]
   inventoryItem        InventoryItem?        @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   medication           Medication?           @relation(fields: [medicationId], references: [id], onDelete: Restrict)
   movements            StockMovement[]
-  operationMaterials   OperationMaterial[]
-  operationMedications OperationMedication[]
 
   @@index([inventoryItemId, expiresAt])
   @@index([medicationId, expiresAt])
@@ -416,8 +369,8 @@ model OperationMaterial {
   plannedQuantity Decimal       @db.Decimal(12, 3)
   usedQuantity    Decimal?      @db.Decimal(12, 3)
   stockLotId      String?       @db.Uuid
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
   operation       Operation     @relation(fields: [operationId], references: [id], onDelete: Cascade)
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   stockLot        StockLot?     @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
 }
 
@@ -431,8 +384,8 @@ model OperationMedication {
   route           String?
   administeredAt  DateTime?
   stockLotId      String?    @db.Uuid
+  medication      Medication @relation(fields: [medicationId], references: [id])
   operation       Operation  @relation(fields: [operationId], references: [id], onDelete: Cascade)
-  medication      Medication @relation(fields: [medicationId], references: [id], onDelete: Restrict)
   stockLot        StockLot?  @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
 }
 
@@ -443,7 +396,7 @@ model StockMovement {
   quantity   Decimal           @db.Decimal(12, 3)
   reason     String?
   createdAt  DateTime          @default(now())
-  stockLot   StockLot          @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
+  stockLot   StockLot          @relation(fields: [stockLotId], references: [id])
 }
 
 model AuditEvent {
@@ -454,9 +407,92 @@ model AuditEvent {
   entityType     String
   entityId       String
   createdAt      DateTime      @default(now())
-  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
-  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  user           User?         @relation(fields: [userId], references: [id])
 
   @@index([organizationId, createdAt])
   @@index([entityType, entityId])
+}
+
+enum OrganizationType {
+  CABINET
+  HOSPITAL
+}
+
+enum OrganizationMemberRole {
+  ADMIN
+  DOCTOR
+  NURSE
+  SECRETARY
+  PATIENT
+}
+
+enum ParameterCategory {
+  ORGANIZATION_TYPE
+  APPOINTMENT_TYPE
+  ROOM_TYPE
+  SERVICE_TYPE
+}
+
+enum AppointmentStatus {
+  PLANNED
+  CONFIRMED
+  ARRIVED
+  IN_CONSULTATION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+    ARCHIVED
+}
+
+enum AppointmentType {
+  CONSULTATION
+  OPERATION
+  FOLLOW_UP
+  CONTROL
+  URGENT
+  REMOTE
+  OTHER
+}
+
+enum ConsultationStatus {
+  DRAFT
+  VALIDATED
+    ARCHIVED
+}
+
+enum OperationStatus {
+  PLANNED
+  CONFIRMED
+  PREPARATION
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  POSTPONED
+    ARCHIVED
+}
+
+enum OperationTeamRole {
+  SURGEON
+  ANESTHESIOLOGIST
+  INSTRUMENT_NURSE
+  CIRCULATING_NURSE
+  ANESTHESIA_NURSE
+  ASSISTANT
+}
+
+enum InventoryItemType {
+  INSTRUMENT
+  DEVICE
+  PROSTHESIS
+  CONSUMABLE
+  EQUIPMENT
+}
+
+enum StockMovementType {
+  INBOUND
+  OUTBOUND
+  RESERVATION
+  RELEASE
+  ADJUSTMENT
 }

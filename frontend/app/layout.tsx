@@ -7,6 +7,7 @@ import { ClinicShell } from "./clinique/shell";
 export const metadata: Metadata = {
   title: { default: "MaClinique · Tableau de bord", template: "%s · MaClinique" },
   description: "Gestion des patients, rendez-vous et consultations pour les établissements médicaux.",
+  icons: { icon: "/icon.svg", shortcut: "/icon.svg", apple: "/icon.svg" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

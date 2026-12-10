@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Put, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Put, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
 import { AuthGuard } from "../auth/auth.guard";
 import type { AuthUser } from "../auth/auth.types";
@@ -23,6 +23,20 @@ export class ClinicController {
     if (!request.user?.isPlatformAdmin && !request.user?.permissions.includes(permissions.PATIENTS_WRITE)) return this.clinicService.forbidden();
     if (request.user?.organizationId !== organizationId) return this.clinicService.forbidden();
     return this.clinicService.saveContext(organizationId, payload);
+  }
+
+  @Patch("patients/:patientId/archive")
+  archivePatient(@Param("patientId", new ParseUUIDPipe()) patientId: string, @Body() payload: { archived?: boolean }, @Req() request: Request & { user?: AuthUser }) {
+    if (!request.user?.isPlatformAdmin && !request.user?.permissions.includes(permissions.PATIENTS_WRITE)) return this.clinicService.forbidden();
+    if (!request.user?.organizationId) return this.clinicService.forbidden();
+    return this.clinicService.archivePatient(request.user.organizationId, patientId, payload?.archived !== false);
+  }
+
+  @Get("patients/:patientId/archive-summary")
+  archiveSummary(@Param("patientId", new ParseUUIDPipe()) patientId: string, @Req() request: Request & { user?: AuthUser }) {
+    if (!request.user?.isPlatformAdmin && !request.user?.permissions.some((permission) => permission.endsWith(":read") || permission.endsWith(":write"))) return this.clinicService.forbidden();
+    if (!request.user?.organizationId) return this.clinicService.forbidden();
+    return this.clinicService.archiveSummary(request.user.organizationId, patientId);
   }
 
   private requireReadAccess(user?: AuthUser) {

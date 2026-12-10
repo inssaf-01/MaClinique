@@ -70,18 +70,27 @@ export class AdminController {
 
   @Get("roles/permissions")
   getRolePermissions(@Req() request: Request & { user?: AuthUser }) {
-    this.assertStaffAdmin(request.user);
+    this.assertPlatformAdmin(request.user);
     return this.admin.getRolePermissions();
   }
 
   @Get("permissions")
-  getPermissions(@Req() request: Request & { user?: AuthUser }) { this.assertStaffAdmin(request.user); return this.admin.getPermissions(); }
+  getPermissions(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getPermissions(); }
 
   @Get("parameters")
   getParameters(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getParameters(); }
 
   @Post("parameters")
   createParameter(@Req() request: Request & { user?: AuthUser }, @Body() body: ParameterDto) { this.assertPlatformAdmin(request.user); return this.admin.createParameter(body); }
+
+  @Put("parameters/:id")
+  updateParameter(@Req() request: Request & { user?: AuthUser }, @Param("id") id: string, @Body() body: ParameterDto) { this.assertPlatformAdmin(request.user); return this.admin.updateParameter(id, body); }
+
+  @Patch("parameters/:id/archive")
+  archiveParameter(@Req() request: Request & { user?: AuthUser }, @Param("id") id: string) { this.assertPlatformAdmin(request.user); return this.admin.archiveParameter(id); }
+
+  @Patch("parameters/:id/restore")
+  restoreParameter(@Req() request: Request & { user?: AuthUser }, @Param("id") id: string) { this.assertPlatformAdmin(request.user); return this.admin.restoreParameter(id); }
 
   @Get("users")
   getUsers(@Req() request: Request & { user?: AuthUser }, @Query("organizationId") organizationId?: string) {

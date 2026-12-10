@@ -83,6 +83,18 @@ export class AdminService {
     return (this.prisma as any).parameter.create({ data: { category: input.category, code: input.code.trim().toUpperCase(), label: input.label.trim(), description: input.description?.trim() || null } });
   }
 
+  async updateParameter(id: string, input: { category: string; code: string; label: string; description?: string }) {
+    return (this.prisma as any).parameter.update({ where: { id }, data: { category: input.category, code: input.code.trim().toUpperCase(), label: input.label.trim(), description: input.description?.trim() || null } });
+  }
+
+  async archiveParameter(id: string) {
+    return (this.prisma as any).parameter.update({ where: { id }, data: { isActive: false } });
+  }
+
+  async restoreParameter(id: string) {
+    return (this.prisma as any).parameter.update({ where: { id }, data: { isActive: true } });
+  }
+
   async getUsers(organizationId?: string) {
     const rows = await this.prisma.organizationMember.findMany({ where: organizationId ? { organizationId } : undefined, include: { organization: true, user: { include: { doctorProfile: true, nurseProfile: true } } } });
     const members = rows.map((row) => ({ id: row.user.id, name: row.user.displayName, email: row.user.email, role: row.role, organizationId: row.organizationId, organizationName: row.organization.name, professionalId: row.user.doctorProfile?.id ?? row.user.nurseProfile?.id ?? null, specialty: row.user.doctorProfile?.specialty ?? null, department: row.user.nurseProfile?.department ?? null, active: row.active }));

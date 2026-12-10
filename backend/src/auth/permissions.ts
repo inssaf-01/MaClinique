@@ -20,14 +20,3 @@ export type Permission = string;
 
 export const permissionCatalog = Object.entries(permissions).map(([name, code]) => ({ code, label: name.toLowerCase().replaceAll("_", " "), description: `Autorise l’action ${code}.` }));
 
-const rolePermissions: Record<string, Permission[]> = {
-  ADMIN: Object.values(permissions),
-  DOCTOR: [permissions.PATIENTS_READ, permissions.PATIENTS_WRITE, permissions.APPOINTMENTS_READ, permissions.APPOINTMENTS_WRITE, permissions.CONSULTATIONS_READ, permissions.CONSULTATIONS_WRITE, permissions.PRESCRIPTIONS_WRITE, permissions.OPERATIONS_READ, permissions.OPERATIONS_WRITE, permissions.STOCK_READ],
-  NURSE: [permissions.PATIENTS_READ, permissions.APPOINTMENTS_READ, permissions.CONSULTATIONS_READ, permissions.OPERATIONS_READ, permissions.OPERATIONS_WRITE, permissions.STOCK_READ, permissions.STOCK_WRITE],
-  SECRETARY: [permissions.PATIENTS_READ, permissions.PATIENTS_WRITE, permissions.APPOINTMENTS_READ, permissions.APPOINTMENTS_WRITE, permissions.STOCK_READ],
-  PATIENT: [permissions.APPOINTMENTS_READ, permissions.CONSULTATIONS_READ],
-};
-
-export function permissionsForRoles(roles: string[]) {
-  return [...new Set(roles.flatMap((role) => rolePermissions[role] ?? []))];
-}

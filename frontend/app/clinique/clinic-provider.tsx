@@ -8,6 +8,7 @@ import { fetchClinicContext, persistClinicContext } from "./api-client";
 type ClinicSession = {
   data: ClinicData;
   save: (change: (data: ClinicData) => ClinicData) => string | null;
+  flush: () => Promise<void>;
   storageUnavailable: boolean;
   loading: boolean;
   error: string | null;
@@ -15,8 +16,8 @@ type ClinicSession = {
 
 export const emptyClinicData: ClinicData = {
   organization: { name: "", city: "", type: "CABINET" },
-  doctors: [], nurses: [], departments: [], rooms: [], patients: [], appointments: [],
-  consultations: [], operations: [], inventory: [], stockMovements: [], documents: [],
+  doctors: [], nurses: [], departments: [], rooms: [], patients: [], medicalRecords: [], appointments: [],
+    consultations: [], operations: [], inventory: [], stockMovements: [], documents: [], archivedPatients: [],
 };
 
 const ClinicContext = createContext<ClinicSession | null>(null);
@@ -27,6 +28,7 @@ export function ClinicProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const currentData = useRef<ClinicData | null>(emptyClinicData);
+  const pendingSave = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,12 +75,19 @@ export function ClinicProvider({ children }: { children: ReactNode }) {
 
     currentData.current = updated;
     setData(updated);
-    void persistClinicContext(updated).catch(() => setError("La modification n’a pas pu être enregistrée dans PostgreSQL."));
+    pendingSave.current = persistClinicContext(updated).catch((error) => {
+      setError("La modification n’a pas pu être enregistrée dans PostgreSQL.");
+      throw error;
+    }).finally(() => { pendingSave.current = null; });
     return null;
   }
 
+  async function flush() {
+    await pendingSave.current;
+  }
+
   return (
-    <ClinicContext.Provider value={{ data, save, storageUnavailable, loading, error }}>
+    <ClinicContext.Provider value={{ data, save, flush, storageUnavailable, loading, error }}>
       {children}
     </ClinicContext.Provider>
   );

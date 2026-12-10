@@ -1,11 +1,12 @@
 export const appointmentStatuses = {
   PLANNED: { label: "Planifié", tone: "amber" },
   CONFIRMED: { label: "Confirmé", tone: "green" },
-  ARRIVED: { label: "Arrivé", tone: "teal" },
+  ARRIVED: { label: "En attente", tone: "teal" },
   IN_CONSULTATION: { label: "En consultation", tone: "blue" },
   COMPLETED: { label: "Terminé", tone: "green" },
   CANCELLED: { label: "Annulé", tone: "neutral" },
   NO_SHOW: { label: "Absent", tone: "neutral" },
+  ARCHIVED: { label: "Patient archivé", tone: "neutral" },
 } as const;
 
 export const operationStatuses = {
@@ -16,6 +17,7 @@ export const operationStatuses = {
   COMPLETED: { label: "Terminée", tone: "green" },
   CANCELLED: { label: "Annulée", tone: "neutral" },
   POSTPONED: { label: "Reportée", tone: "neutral" },
+  ARCHIVED: { label: "Patient archivé", tone: "neutral" },
 } as const;
 
 export const inventoryTypes = {
@@ -46,6 +48,7 @@ export type Patient = {
   phone: string;
   cin: string;
   passportCode: string;
+  isArchived?: boolean;
 };
 
 export type ScheduleSlot = {
@@ -59,6 +62,7 @@ export type RoomType = "CONSULTATION" | "OPERATION" | "OTHER";
 
 export type Appointment = ScheduleSlot & {
   id: string;
+  medicalRecordId?: string;
   patientId: string;
   doctorId: string;
   reason: string;
@@ -68,6 +72,7 @@ export type Appointment = ScheduleSlot & {
 
 export type Consultation = {
   id: string;
+  medicalRecordId?: string;
   patientId: string;
   doctorId: string;
   appointmentId: string;
@@ -75,10 +80,15 @@ export type Consultation = {
   diagnosis: string;
   createdAt: string;
   validatedAt: string | null;
+  status?: "DRAFT" | "VALIDATED" | "ARCHIVED";
+  prescriptions?: Prescription[];
 };
+export type PrescriptionItem = { id: string; medicationId: string; medicationName: string; dosage: string; frequency: string; duration: string; instructions: string };
+export type Prescription = { id: string; consultationId: string; appointmentId: string; validatedAt: string | null; items: PrescriptionItem[] };
 
 export type Operation = ScheduleSlot & {
   id: string;
+  appointmentId: string;
   patientId: string;
   responsibleDoctorId: string;
   departmentId: string;
@@ -120,6 +130,8 @@ export type ClinicData = {
   departments: NamedRecord[];
   rooms: (NamedRecord & { code?: string; isOperatingRoom: boolean; isActive?: boolean; type?: RoomType | string })[];
   patients: Patient[];
+    archivedPatients?: Patient[];
+  medicalRecords: { id: string; patientId: string; doctorId: string }[];
   appointments: Appointment[];
   consultations: Consultation[];
   operations: Operation[];

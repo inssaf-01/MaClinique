@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { EditorDialog, EditorForm, EditorUnavailable, EmptyState, Field, LoadingPanel, ModuleHeading, SearchField, readField } from "../shared/components";
+import { EditorDialog, EditorForm, EditorUnavailable, Field, LoadingPanel, ModuleHeading, PaginatedTable, SearchField, SelectMenu, readField } from "../shared/components";
 import { useClinic } from "./clinic-provider";
 import { documentTypes, formatRecordedDate, matchesSearch, patientName, type ClinicData, type DocumentReference } from "./model";
 import { addDocument } from "./rules";
@@ -26,21 +26,7 @@ export function DocumentsView({ editor, consultationId }: { editor?: string; con
       {data ? (
         <section className="panel module-panel" aria-label="Registre des documents">
           <div className="module-toolbar"><SearchField label="Rechercher un document" value={query} onChange={setQuery} /></div>
-          {results.length ? (
-            <div className="table-wrap" tabIndex={0} role="region" aria-label="Liste des références documentaires">
-              <table className="module-table">
-                <thead><tr><th scope="col">Titre</th><th scope="col">Type</th><th scope="col">Patient</th><th scope="col">Ajouté le</th></tr></thead>
-                <tbody>
-                  {results.map(({ document, patient }) => (
-                    <tr key={document.id}>
-                      <th scope="row"><Link className="record-link" href={`${href}?fiche=${document.id}`} scroll={false}>{document.title}</Link></th>
-                      <td>{documentTypes[document.type]}</td><td>{patient}</td><td className="nowrap">{formatRecordedDate(document.createdAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <EmptyState>Aucun document ne correspond à la recherche.</EmptyState>}
+          <PaginatedTable headers={["Titre", "Type", "Patient", "Ajouté le"]} items={results} getKey={({ document }) => document.id} emptyLabel="Aucun document ne correspond à la recherche." renderRow={({ document, patient }) => <tr key={document.id}><th scope="row"><Link className="record-link" href={`${href}?fiche=${document.id}`} scroll={false}>{document.title}</Link></th><td>{documentTypes[document.type]}</td><td>{patient}</td><td className="nowrap">{formatRecordedDate(document.createdAt)}</td></tr>} />
         </section>
       ) : <LoadingPanel />}
 
@@ -72,16 +58,10 @@ function DocumentEditor({ data, consultationId }: { data: ClinicData; consultati
           <div className="form-grid">
             <Field label="Titre" wide><input name="title" maxLength={160} required /></Field>
             <Field label="Type">
-              <select name="type" defaultValue="" required>
-                <option value="" disabled>Sélectionner un type</option>
-                {Object.entries(documentTypes).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
-              </select>
+              <SelectMenu name="type" required ariaLabel="Type de document" placeholder="Sélectionner un type" options={Object.entries(documentTypes).map(([value, label]) => ({ value, label }))} />
             </Field>
             <Field label="Consultation" wide>
-              <select name="consultationId" defaultValue={selected ?? ""} required>
-                <option value="" disabled>Sélectionner une consultation</option>
-                {data.consultations.map((entry) => <option value={entry.id} key={entry.id}>{patientName(data.patients, entry.patientId)} · {formatRecordedDate(entry.createdAt)} · {entry.validatedAt ? "Validée" : "Brouillon"}</option>)}
-              </select>
+              <SelectMenu name="consultationId" defaultValue={selected ?? ""} required ariaLabel="Consultation" placeholder="Sélectionner une consultation" options={data.consultations.map((entry) => ({ value: entry.id, label: `${patientName(data.patients, entry.patientId)} · ${formatRecordedDate(entry.createdAt)} · ${entry.validatedAt ? "Validée" : "Brouillon"}` }))} />
             </Field>
           </div>
         </EditorForm>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Search, X } from "lucide-react";
+import { ChevronDown, Plus, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -21,7 +21,7 @@ export function ModuleHeading({ title, description, action }: {
 }
 
 export function LoadingPanel() {
-  return <p role="status" className="panel empty-state">Votre espace est prêt. Les informations de l’établissement apparaîtront ici dès qu’elles seront disponibles.</p>;
+  return <p role="status" className="panel empty-state">Chargement…</p>;
 }
 
 export function EmptyState({ children }: { children: ReactNode }) {
@@ -40,14 +40,36 @@ export function ConfirmDialog({ open, title = "Confirmation", message, confirmLa
   </div>;
 }
 
-export function PaginatedTable({ headers, rows, actions, pageSize = 8 }: { headers: string[]; rows: (string | number)[][]; actions?: (index: number) => ReactNode; pageSize?: number }) {
+type PaginatedTableProps<T> = {
+  headers: string[];
+  rows?: (string | number)[][];
+  actions?: (index: number) => ReactNode;
+  items?: T[];
+  getKey?: (item: T) => string;
+  renderRow?: (item: T) => ReactNode;
+  emptyLabel?: string;
+  pageSize?: number;
+  className?: string;
+};
+
+export function PaginatedTable<T = never>({ headers, rows = [], actions, items, renderRow, emptyLabel = "Aucun résultat.", pageSize = 8, className = "" }: PaginatedTableProps<T>) {
   const [page, setPage] = useState(1);
-  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const total = items ? items.length : rows.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = Math.min(page, pages);
   const start = (currentPage - 1) * pageSize;
+  const visibleItems = items?.slice(start, start + pageSize) ?? [];
   const visibleRows = rows.slice(start, start + pageSize);
+  useEffect(() => { setPage(1); }, [total]);
   useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
-  return <section className="panel list-panel"><div className="table-wrap"><table className="module-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}{actions && <th>Actions</th>}</tr></thead><tbody>{visibleRows.map((row, index) => <tr key={start + index}>{row.map((cell, cellIndex) => cellIndex === 0 ? <th key={cellIndex}>{cell}</th> : <td key={cellIndex}>{cell}</td>)}{actions && <td className="table-actions">{actions(start + index)}</td>}</tr>)}</tbody></table></div>{!rows.length && <p className="empty-state">Aucun résultat.</p>}{rows.length > pageSize && <div className="pagination"><span>{start + 1}–{Math.min(start + pageSize, rows.length)} sur {rows.length}</span><button type="button" disabled={currentPage === 1} onClick={() => setPage((value) => value - 1)}>Précédent</button><b>{currentPage} / {pages}</b><button type="button" disabled={currentPage === pages} onClick={() => setPage((value) => value + 1)}>Suivant</button></div>}</section>;
+  return <section className="panel list-panel"><div className="table-wrap"><table className={`module-table ${className}`}><thead><tr>{headers.map((header) => <th scope="col" key={header}>{header}</th>)}{actions && <th scope="col">Actions</th>}</tr></thead><tbody>{items && renderRow ? visibleItems.map(renderRow) : visibleRows.map((row, index) => <tr key={start + index}>{row.map((cell, cellIndex) => cellIndex === 0 ? <th key={cellIndex}>{cell}</th> : <td key={cellIndex}>{cell}</td>)}{actions && <td className="table-actions">{actions(start + index)}</td>}</tr>)}</tbody></table></div>{!total && <p className="empty-state">{items ? emptyLabel : "Aucun résultat."}</p>}<Pagination currentPage={currentPage} pages={pages} total={total} start={start} end={Math.min(start + pageSize, total)} onFirst={() => setPage(1)} onPrevious={() => setPage((value) => value - 1)} onNext={() => setPage((value) => value + 1)} onLast={() => setPage(pages)} /></section>;
+}
+
+export function Pagination({ currentPage, pages, total, start, end, onFirst, onPrevious, onNext, onLast }: { currentPage: number; pages: number; total: number; start: number; end: number; onFirst: () => void; onPrevious: () => void; onNext: () => void; onLast: () => void }) {
+  return <div className="pagination" role="navigation" aria-label="Pagination">
+    <span className="pagination-count">{total ? `Affichage de ${start + 1} à ${end} sur ${total}` : "Aucun élément"}</span>
+    <div className="pagination-controls"><button type="button" aria-label="Première page" title="Première page" disabled={currentPage === 1} onClick={onFirst}>«</button><button type="button" aria-label="Page précédente" title="Page précédente" disabled={currentPage === 1} onClick={onPrevious}>Précédent</button><span className="pagination-page" aria-live="polite">Page <b>{currentPage}</b><em>/</em>{pages}</span><button type="button" aria-label="Page suivante" title="Page suivante" disabled={currentPage === pages} onClick={onNext}>Suivant</button><button type="button" aria-label="Dernière page" title="Dernière page" disabled={currentPage === pages} onClick={onLast}>»</button></div>
+  </div>;
 }
 
 export function StatusPill({ label, tone }: { label: string; tone: string }) {
@@ -62,6 +84,33 @@ export function AppSelect({ className = "", ...props }: React.SelectHTMLAttribut
   return <select className={`app-select${className ? ` ${className}` : ""}`} {...props} />;
 }
 
+export function SelectMenu({ name, value, defaultValue = "", options, placeholder, onChange, disabled, required, ariaLabel, className = "" }: {
+  name?: string; value?: string; defaultValue?: string; options: { value: string; label: string; disabled?: boolean }[]; placeholder?: string;
+  onChange?: (value: string) => void; disabled?: boolean; required?: boolean; ariaLabel?: string; className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const selectId = useId();
+  useEffect(() => {
+    const closeOther = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== selectId) setOpen(false);
+    };
+    window.addEventListener("maclinique-select-open", closeOther);
+    return () => window.removeEventListener("maclinique-select-open", closeOther);
+  }, [selectId]);
+  const [selected, setSelected] = useState(value ?? defaultValue);
+  const current = options.find((option) => option.value === (value ?? selected));
+  const searchable = options.length > 5;
+  const visibleOptions = searchable && search.trim()
+    ? options.filter((option) => option.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+    : options;
+  return <div className={`shared-select${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}>
+    {name && <input type="hidden" name={name} value={value ?? selected} required={required} />}
+    <button type="button" className="shared-select-trigger" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => setOpen((currentOpen) => { const next = !currentOpen; if (next) window.dispatchEvent(new CustomEvent("maclinique-select-open", { detail: selectId })); return next; })}>{current?.label ?? placeholder ?? "Sélectionner"}<ChevronDown size={15} /></button>
+    {open && <div className="shared-select-menu" role="listbox" aria-label={ariaLabel}>{searchable && <input className="shared-select-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} onClick={(event) => event.stopPropagation()} placeholder="Rechercher…" aria-label={`Rechercher dans ${ariaLabel ?? "la liste"}`} />}{visibleOptions.map((option) => <button type="button" role="option" aria-selected={option.value === (value ?? selected)} disabled={option.disabled} className={option.value === (value ?? selected) ? "active" : ""} key={option.value} onClick={() => { setSelected(option.value); onChange?.(option.value); setSearch(""); setOpen(false); }}>{option.label}</button>)}{searchable && !visibleOptions.length && <span className="shared-select-empty">Aucun résultat</span>}</div>}
+  </div>;
+}
+
 export function SearchField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
     <label className="search-field">
@@ -71,7 +120,7 @@ export function SearchField({ label, value, onChange }: { label: string; value: 
   );
 }
 
-export function EditorDialog({ title, closeHref, children }: { title: string; closeHref: string; children: ReactNode }) {
+export function EditorDialog({ title, closeHref, children, className = "" }: { title: string; closeHref: string; children: ReactNode; className?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const router = useRouter();
@@ -87,7 +136,7 @@ export function EditorDialog({ title, closeHref, children }: { title: string; cl
     <dialog
       ref={dialog}
       aria-labelledby={titleId}
-      className="editor-dialog"
+      className={`editor-dialog${className ? ` ${className}` : ""}`}
       onCancel={(event) => {
         event.preventDefault();
         router.replace(closeHref, { scroll: false });
@@ -95,7 +144,7 @@ export function EditorDialog({ title, closeHref, children }: { title: string; cl
     >
       <header className="editor-heading">
         <h2 id={titleId}>{title}</h2>
-        <Link href={closeHref} replace scroll={false} className="round-button" aria-label="Fermer la fiche"><X size={19} /></Link>
+        <button type="button" className="round-button" aria-label="Fermer la fiche" onClick={() => { dialog.current?.close(); router.replace(closeHref, { scroll: false }); }}><X size={19} /></button>
       </header>
       {children}
     </dialog>
@@ -116,10 +165,11 @@ export function EditorForm({ closeHref, onSave, children, saveLabel = "Enregistr
   const clinic = useClinic();
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const submitted = useRef(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!onSave || !clinic || submitted.current) return;
     const fields = new FormData(event.currentTarget);
@@ -128,18 +178,27 @@ export function EditorForm({ closeHref, onSave, children, saveLabel = "Enregistr
     const failure = clinic.save((data) => onSave(data, fields, validate));
     setError(failure);
     if (!failure) {
-      submitted.current = true;
       setSaved(true);
-      router.replace(closeHref, { scroll: false });
+      try {
+        await clinic.flush();
+        setSuccess("Modifications enregistrées avec succès.");
+        submitted.current = true;
+        window.setTimeout(() => router.replace(closeHref, { scroll: false }), 700);
+      } catch {
+        submitted.current = false;
+        setSaved(false);
+        setError("L’enregistrement a échoué. Vérifiez la connexion au serveur et réessayez.");
+      }
     }
   }
 
   return (
     <form className="editor-form" autoComplete="off" onSubmit={handleSubmit}>
       {children}
+      {success && <p role="status" className="form-success">{success}</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       <footer className="editor-actions">
-        <Link href={closeHref} replace scroll={false} className="secondary-button">{onSave ? "Annuler" : "Fermer"}</Link>
+        <button type="button" className="secondary-button" onClick={() => router.replace(closeHref, { scroll: false })}>{onSave ? "Annuler" : "Fermer"}</button>
         {onSave && <button type="submit" disabled={saved} className={validateLabel ? "secondary-button" : "primary-button"}>{saveLabel}</button>}
         {validateLabel && <button type="submit" disabled={saved} value="validate" className="primary-button">{validateLabel}</button>}
       </footer>
@@ -159,14 +218,11 @@ export function readSchedule(fields: FormData): ScheduleSlot {
   };
 }
 
-export function PatientField({ patients, value, locked }: { patients: ClinicData["patients"]; value?: string; locked?: boolean }) {
+export function PatientField({ patients, value, locked, onChange }: { patients: ClinicData["patients"]; value?: string; locked?: boolean; onChange?: (value: string) => void }) {
   return (
     <Field label="Patient">
-      {locked ? <input readOnly value={patientName(patients, value ?? "")} /> : (
-        <select name="patientId" defaultValue={value ?? ""} required disabled={!patients.length}>
-          <option value="" disabled>{patients.length ? "Sélectionner un patient" : "Aucun patient inscrit"}</option>
-          {patients.map((patient) => <option key={patient.id} value={patient.id}>{patient.firstName} {patient.lastName}</option>)}
-        </select>
+      {locked ? <><input readOnly value={patientName(patients, value ?? "")} /><input type="hidden" name="patientId" value={value ?? ""} /></> : (
+        <SelectMenu name="patientId" value={onChange ? value ?? "" : undefined} defaultValue={value ?? ""} onChange={onChange} required disabled={!patients.length} ariaLabel="Patient" placeholder={patients.length ? "Sélectionner un patient" : "Aucun patient inscrit"} options={patients.map((patient) => ({ value: patient.id, label: `${patient.firstName} ${patient.lastName}` }))} />
       )}
     </Field>
   );
@@ -177,11 +233,8 @@ export function DoctorField({ doctors, value, locked, name = "doctorId", label =
 }) {
   return (
     <Field label={label}>
-      {locked ? <input readOnly value={doctors.find((doctor) => doctor.id === value)?.name ?? ""} /> : (
-        <select name={name} defaultValue={value ?? ""} required disabled={!doctors.length}>
-          <option value="" disabled>{doctors.length ? "Sélectionner un médecin" : "Aucun médecin enregistré"}</option>
-          {doctors.map((doctor) => <option value={doctor.id} key={doctor.id}>{doctor.name}</option>)}
-        </select>
+      {locked ? <><input readOnly value={doctors.find((doctor) => doctor.id === value)?.name ?? ""} /><input type="hidden" name={name} value={value ?? ""} /></> : (
+        <SelectMenu name={name} defaultValue={value ?? ""} required disabled={!doctors.length} ariaLabel={label} placeholder={doctors.length ? "Sélectionner un médecin" : "Aucun médecin enregistré"} options={doctors.map((doctor) => ({ value: doctor.id, label: doctor.name }))} />
       )}
     </Field>
   );
@@ -197,18 +250,16 @@ export function CurrentDoctorField({ doctors, value, name = "doctorId", label = 
   </Field>;
 }
 
-export function ScheduleFields({ slot, rooms, requiredRoom = false }: { slot: ScheduleSlot; rooms: ClinicData["rooms"]; requiredRoom?: boolean }) {
+export function ScheduleFields({ slot, rooms, requiredRoom = false, disabled = false }: { slot: ScheduleSlot; rooms: ClinicData["rooms"]; requiredRoom?: boolean; disabled?: boolean }) {
   return (
     <>
-      <Field label="Date"><input type="date" name="date" defaultValue={slot.date} required /></Field>
+      <Field label="Date"><input type="date" name="date" defaultValue={slot.date} required disabled={disabled} /></Field>
       <Field label={requiredRoom ? "Bloc opératoire" : "Salle"}>
-        <select name="roomId" defaultValue={slot.roomId} required={requiredRoom}>
-          <option value="" disabled={requiredRoom}>{requiredRoom ? (rooms.length ? "Sélectionner un bloc" : "Aucun bloc opératoire") : (rooms.length ? "Aucune salle" : "Aucune salle enregistrée")}</option>
-          {rooms.map((room) => <option value={room.id} key={room.id}>{room.name}</option>)}
-        </select>
+        <SelectMenu name="roomId" defaultValue={slot.roomId} required={requiredRoom} disabled={disabled} ariaLabel={requiredRoom ? "Bloc opératoire" : "Salle"} placeholder={requiredRoom ? (rooms.length ? "Sélectionner un bloc" : "Aucun bloc opératoire") : (rooms.length ? "Aucune salle" : "Aucune salle enregistrée")} options={rooms.map((room) => ({ value: room.id, label: room.name }))} />
       </Field>
-      <Field label="Heure de début"><input type="time" name="startTime" defaultValue={slot.startTime} required /></Field>
-      <Field label="Heure de fin"><input type="time" name="endTime" defaultValue={slot.endTime} required /></Field>
+      <Field label="Heure de début"><input type="time" name="startTime" defaultValue={slot.startTime} required disabled={disabled} /></Field>
+      <Field label="Heure de fin"><input type="time" name="endTime" defaultValue={slot.endTime} required disabled={disabled} /></Field>
     </>
   );
 }
+

@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { Archive, CalendarDays, ClipboardList, FileText, Pencil, Users } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
-  CurrentDoctorField, EditorDialog, EditorForm, EditorUnavailable, EmptyState, Field, LoadingPanel, ModuleHeading,
-  PatientField, ScheduleFields, SearchField, StatusPill, readField, readSchedule,
+  CurrentDoctorField, DoctorField, EditorDialog, EditorForm, EditorUnavailable, EmptyState, Field, LoadingPanel, ModuleHeading, PaginatedTable,
+  PatientField, ScheduleFields, SearchField, SelectMenu, StatusPill, readField, readSchedule,
 } from "../shared/components";
 import { useClinic } from "./clinic-provider";
+import { getAuthSession } from "../auth-client";
 import { bySchedule, clinicDay, formatDay, matchesSearch, operationStatuses, patientName, recordName, type ClinicData, type Operation, type OperationStatus } from "./model";
 import { canEditOperationSlot, operationStatusChoices, saveOperation } from "./rules";
 
@@ -16,7 +18,12 @@ export function OperationsView({ editor }: { editor?: string }) {
   const clinic = useClinic();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
   const data = clinic?.data;
+  const session = getAuthSession();
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const scopedDoctor = hydrated && Boolean(session?.user.roles.includes("DOCTOR") && !session.user.isPlatformAdmin && !session.user.roles.includes("ADMIN"));
   const results = data?.operations
     .filter((entry) => (!status || entry.status === status) && matchesSearch(query, entry.title, patientName(data.patients, entry.patientId), recordName(data.rooms, entry.roomId)))
     .sort(bySchedule) ?? [];
@@ -24,33 +31,21 @@ export function OperationsView({ editor }: { editor?: string }) {
 
   return (
     <>
-      <ModuleHeading title="Opérations" description="Planning des interventions, des blocs et des équipes." action={{ href: `${href}?nouveau=1`, label: "Planifier une opération" }} />
+      <ModuleHeading title="Dossiers opératoires" description="Interventions, équipes, blocs et comptes rendus opératoires." action={{ href: `${href}?nouveau=1`, label: "Planifier une opération" }} />
       {data ? (
         <section className="panel module-panel" aria-label="Planning opératoire">
           <div className="module-toolbar">
             <SearchField label="Rechercher une intervention" value={query} onChange={setQuery} />
-            <select aria-label="Filtrer les opérations" value={status} onChange={(event) => setStatus(event.target.value)}>
-              <option value="">Tous les statuts</option>
-              {Object.entries(operationStatuses).map(([value, entry]) => <option key={value} value={value}>{entry.label}</option>)}
-            </select>
+            <SelectMenu className="filter-select" ariaLabel="Filtrer les opérations" value={status} onChange={setStatus} options={[{ value: "", label: "Tous les statuts" }, ...Object.entries(operationStatuses).map(([value, entry]) => ({ value, label: entry.label }))]} />
           </div>
-          {results.length ? (
-            <div className="table-wrap" tabIndex={0} role="region" aria-label="Liste des opérations">
-              <table className="module-table">
-                <thead><tr><th scope="col">Intervention</th><th scope="col">Date et horaire</th><th scope="col">Bloc et responsable</th><th scope="col">Statut</th></tr></thead>
-                <tbody>
-                  {results.map((entry) => (
-                    <tr key={entry.id}>
-                      <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${entry.id}`} scroll={false}>{entry.title}</Link><small>{patientName(data.patients, entry.patientId)}</small></th>
-                      <td className="cell-lines nowrap"><span>{formatDay(entry.date)}</span><small>{entry.startTime} – {entry.endTime}</small></td>
-                      <td className="cell-lines"><span>{recordName(data.rooms, entry.roomId)}</span><small>{recordName(data.doctors, entry.responsibleDoctorId)}</small></td>
-                      <td><StatusPill {...operationStatuses[entry.status]} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <EmptyState>Aucune intervention ne correspond à ces critères.</EmptyState>}
+          {message && <p className="form-notice" role="status">{message}</p>}
+          <PaginatedTable headers={["Intervention", "Date et horaire", scopedDoctor ? "Bloc" : "Bloc et équipe", "Statut", "Actions"]} items={results} getKey={(entry) => entry.id} emptyLabel="Aucune intervention ne correspond à ces critères." renderRow={(entry) => <tr key={entry.id}>
+            <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${entry.id}`} scroll={false}>{entry.title}</Link><small>{patientName(data.patients, entry.patientId)}</small></th>
+            <td className="cell-lines nowrap"><span>{formatDay(entry.date)}</span><small>{entry.startTime} – {entry.endTime}</small></td>
+            <td className="cell-lines"><span>{recordName(data.rooms, entry.roomId)}</span>{!scopedDoctor && <small>{recordName(data.doctors, entry.responsibleDoctorId)}</small>}<small className="operation-team-preview">{entry.teamIds.length ? `${entry.teamIds.length} membre${entry.teamIds.length > 1 ? "s" : ""} · ${entry.teamIds.map((id) => recordName([...data.doctors, ...data.nurses], id)).filter((name) => name !== "—").join(", ")}` : "Équipe à définir"}</small></td>
+            <td><StatusPill {...operationStatuses[entry.status]} /></td>
+            <td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${entry.id}`} scroll={false} title="Modifier" aria-label={`Modifier ${entry.title}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label={`Archiver ${entry.title}`} onClick={() => setMessage("L’archivage des opérations sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td>
+          </tr>} />
         </section>
       ) : <LoadingPanel />}
 
@@ -61,50 +56,73 @@ export function OperationsView({ editor }: { editor?: string }) {
   );
 }
 
-function OperationEditor({ data, operation }: { data: ClinicData; operation?: Operation }) {
+export function OperationEditor({ data, operation, closeHref = href }: { data: ClinicData; operation?: Operation; closeHref?: string }) {
+  const session = getAuthSession();
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const scopedDoctor = hydrated && Boolean(session?.user.roles.includes("DOCTOR") && !session.user.isPlatformAdmin && !session.user.roles.includes("ADMIN"));
   const slot = operation ?? { date: clinicDay(), startTime: "09:00", endTime: "10:00", roomId: "" };
   const choices = operation ? operationStatusChoices(operation.status) : [];
   const readOnly = Boolean(operation && choices.length === 1);
   const slotLocked = Boolean(operation && !canEditOperationSlot(operation.status));
   const [status, setStatus] = useState<OperationStatus>(operation?.status ?? "PLANNED");
-  const staff = [...data.doctors, ...data.nurses];
+  const [patientId, setPatientId] = useState(operation?.patientId ?? "");
+  const [appointmentId, setAppointmentId] = useState(operation?.appointmentId ?? "");
+  const patientAppointments = data.appointments.filter((entry) => entry.patientId === patientId && entry.date >= clinicDay() && String(entry.type ?? "").toUpperCase() === "OPERATION" && entry.status !== "CANCELLED" && entry.status !== "NO_SHOW" && entry.status !== "ARCHIVED" && !data.operations.some((candidate) => candidate.id !== operation?.id && candidate.appointmentId === entry.id));
+  const linkedAppointment = data.appointments.find((entry) => entry.id === appointmentId);
+  // En modification, l'opération possède son propre créneau : le rendez-vous lié
+  // sert de référence mais ne doit pas écraser une heure ajustée dans la fiche.
+  const appointmentChanged = Boolean(operation && appointmentId !== operation.appointmentId);
+  const effectiveSlot = linkedAppointment && (!operation || appointmentChanged)
+    ? { date: linkedAppointment.date, startTime: linkedAppointment.startTime, endTime: linkedAppointment.endTime, roomId: linkedAppointment.roomId }
+    : slot;
 
   return (
-    <EditorDialog title={operation?.title ?? "Planifier une opération"} closeHref={href}>
-      <EditorForm closeHref={href} onSave={readOnly ? undefined : (current, fields) => saveOperation(current, operation?.id, {
+    <EditorDialog title={operation ? "Modifier une opération" : "Planifier une opération"} closeHref={closeHref} className="operation-dialog">
+      <div className="operation-editor-intro">
+        <div className="operation-editor-icon" aria-hidden="true"><ClipboardList size={20} /></div>
+        <div>
+          <strong className="operation-title">{operation?.title || "Nouvelle intervention"}</strong>
+          <span>{operation ? `${patientName(data.patients, operation.patientId)} · Dossier opératoire` : "Préparez l’intervention et son équipe en quelques étapes."}</span>
+        </div>
+        {operation && <StatusPill {...operationStatuses[operation.status]} />}
+      </div>
+      <EditorForm closeHref={closeHref} onSave={readOnly ? undefined : (current, fields) => saveOperation(current, operation?.id, {
         ...readSchedule(fields), title: readField(fields, "title"), patientId: readField(fields, "patientId"),
+        appointmentId: readField(fields, "appointmentId"),
         responsibleDoctorId: readField(fields, "responsibleDoctorId"), departmentId: readField(fields, "departmentId"),
         teamIds: fields.getAll("teamIds").filter((value): value is string => typeof value === "string"),
         report: readField(fields, "report"),
       }, status)}>
-        <fieldset className="form-grid" disabled={slotLocked}>
-          <Field label="Intervention" wide><input name="title" defaultValue={operation?.title} maxLength={160} required /></Field>
-          <PatientField patients={data.patients} value={operation?.patientId} />
-          <CurrentDoctorField doctors={data.doctors} value={operation?.responsibleDoctorId} name="responsibleDoctorId" label="Médecin connecté" />
-          <Field label="Service" wide>
-            <select name="departmentId" defaultValue={operation?.departmentId ?? ""} required>
-              <option value="" disabled>Sélectionner un service</option>
-              {data.departments.map((department) => <option value={department.id} key={department.id}>{department.name}</option>)}
-            </select>
+        <fieldset className="form-grid operation-form-grid" disabled={slotLocked}>
+          {operation && <input type="hidden" name="title" value={operation.title} />}
+          {!operation && <Field label="Nom de l’intervention" wide><input name="title" placeholder="Ex. Ablation de la vésicule" maxLength={160} required /></Field>}
+          {operation ? <input type="hidden" name="patientId" value={patientId} /> : <PatientField patients={data.patients} value={patientId} onChange={(value) => { setPatientId(value); setAppointmentId(""); }} />}
+          <Field label="Rendez-vous opératoire" wide>
+            <SelectMenu name="appointmentId" value={appointmentId} onChange={setAppointmentId} ariaLabel="Rendez-vous existant" disabled={!patientId || !patientAppointments.length} placeholder={!patientId ? "Sélectionnez d’abord un patient" : patientAppointments.length ? "Sélectionner un rendez-vous" : "Aucun rendez-vous pour ce patient"} options={patientAppointments.map((entry) => ({ value: entry.id, label: `${entry.date} · ${entry.startTime}–${entry.endTime} · ${entry.reason || "Rendez-vous"}${entry.type === "OPERATION" ? " · Opération" : ""}` }))} />
+            {linkedAppointment && <small className="field-help">Le créneau reste modifiable ci-dessous.</small>}
           </Field>
-          <ScheduleFields slot={slot} rooms={data.rooms.filter((room) => room.type === "OPERATION" || room.isOperatingRoom)} requiredRoom />
-          <fieldset className="checkbox-group field-wide">
-            <legend>Équipe complémentaire</legend>
-            {staff.map((person) => (
-              <label key={person.id}><input type="checkbox" name="teamIds" value={person.id} defaultChecked={operation?.teamIds.includes(person.id)} />{person.name}</label>
-            ))}
+          {linkedAppointment ? <Field label="Médecin du rendez-vous"><input readOnly value={recordName(data.doctors, linkedAppointment.doctorId)} /><input type="hidden" name="responsibleDoctorId" value={linkedAppointment.doctorId} /></Field> : scopedDoctor ? <CurrentDoctorField doctors={data.doctors} value={operation?.responsibleDoctorId || (session?.user.doctorId ?? undefined)} name="responsibleDoctorId" label="Médecin connecté" /> : <DoctorField doctors={data.doctors} value={operation?.responsibleDoctorId} name="responsibleDoctorId" label="Médecin responsable" />}
+          <Field label="Service">
+            <SelectMenu name="departmentId" defaultValue={operation?.departmentId ?? ""} required ariaLabel="Service" placeholder="Sélectionner un service" options={data.departments.map((department) => ({ value: department.id, label: department.name }))} />
+          </Field>
+          <><div className="operation-section-heading field-wide"><CalendarDays size={16} /><span>{linkedAppointment ? "Créneau de l’intervention" : "Planification"}</span><small>{linkedAppointment ? "Ajustez la date, les horaires ou le bloc si nécessaire." : "Choisissez le bloc et le créneau de l’intervention."}</small></div><ScheduleFields key={`${linkedAppointment?.id ?? "direct-slot"}-${effectiveSlot.date}-${effectiveSlot.startTime}-${effectiveSlot.endTime}-${effectiveSlot.roomId}`} slot={effectiveSlot} rooms={data.rooms.filter((room) => room.type === "OPERATION" || room.isOperatingRoom)} requiredRoom /></>
+          <fieldset className="checkbox-group operation-team field-wide">
+            <legend><Users size={16} /> Équipe de l’opération</legend>
+            <div className="operation-team-group"><strong>Médecins</strong>{data.doctors.map((person) => <label key={person.id}><input type="checkbox" name="teamIds" value={person.id} defaultChecked={operation?.teamIds.includes(person.id)} />{person.name}</label>)}</div>
+            <div className="operation-team-group"><strong>Infirmiers</strong>{data.nurses.map((person) => <label key={person.id}><input type="checkbox" name="teamIds" value={person.id} defaultChecked={operation?.teamIds.includes(person.id)} />{person.name}</label>)}</div>
           </fieldset>
         </fieldset>
 
-        {operation && (readOnly ? <StatusPill {...operationStatuses[operation.status]} /> : (
-          <Field label="Statut">
-            <select name="status" value={status} onChange={(event) => setStatus(event.target.value as OperationStatus)}>
-              {choices.map((choice) => <option key={choice} value={choice}>{operationStatuses[choice].label}</option>)}
-            </select>
-          </Field>
-        ))}
-
-        {operation && <Field label="Compte rendu"><textarea name="report" rows={3} defaultValue={operation.report} maxLength={8000} readOnly={readOnly} required={status === "COMPLETED"} /></Field>}
+        {operation && <div className="operation-section operation-section-secondary">
+          <div className="operation-section-heading"><FileText size={16} /><span>Suivi de l’intervention</span><small>Actualisez le statut et consignez le compte rendu.</small></div>
+          {readOnly ? <div className="operation-readonly-status"><span>Statut actuel</span><StatusPill {...operationStatuses[operation.status]} /></div> : (
+            <Field label="Statut">
+              <SelectMenu name="status" value={status} onChange={(value) => setStatus(value as OperationStatus)} ariaLabel="Statut de l’opération" options={choices.map((choice) => ({ value: choice, label: operationStatuses[choice].label }))} />
+            </Field>
+          )}
+          <Field label="Compte rendu"><textarea name="report" rows={5} defaultValue={operation?.report} maxLength={8000} readOnly={readOnly} required={status === "COMPLETED"} placeholder="Décrivez le déroulement, les observations et les suites…" /></Field>
+        </div>}
       </EditorForm>
     </EditorDialog>
   );

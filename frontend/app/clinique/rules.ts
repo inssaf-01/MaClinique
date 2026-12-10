@@ -45,13 +45,14 @@ export function savePatient(data: ClinicData, id: string | undefined, input: Omi
 }
 
 const appointmentTransitions: Record<AppointmentStatus, AppointmentStatus[]> = {
-  PLANNED: ["CONFIRMED", "ARRIVED", "CANCELLED", "NO_SHOW"],
-  CONFIRMED: ["ARRIVED", "CANCELLED", "NO_SHOW"],
-  ARRIVED: ["IN_CONSULTATION", "CANCELLED"],
+  PLANNED: ["CONFIRMED", "ARRIVED", "COMPLETED", "CANCELLED", "NO_SHOW"],
+  CONFIRMED: ["ARRIVED", "COMPLETED", "CANCELLED", "NO_SHOW"],
+  ARRIVED: ["IN_CONSULTATION", "COMPLETED", "CANCELLED"],
   IN_CONSULTATION: ["COMPLETED"],
   COMPLETED: [],
   CANCELLED: [],
-  NO_SHOW: [],
+  NO_SHOW: ["PLANNED", "CONFIRMED"],
+  ARCHIVED: [],
 };
 
 const operationTransitions: Record<OperationStatus, OperationStatus[]> = {
@@ -62,6 +63,7 @@ const operationTransitions: Record<OperationStatus, OperationStatus[]> = {
   COMPLETED: [],
   CANCELLED: [],
   POSTPONED: ["PLANNED", "CANCELLED"],
+  ARCHIVED: [],
 };
 
 export function appointmentStatusChoices(status: AppointmentStatus) {
@@ -73,15 +75,15 @@ export function operationStatusChoices(status: OperationStatus) {
 }
 
 export function isAppointmentScheduled(status: AppointmentStatus) {
-  return status !== "CANCELLED" && status !== "NO_SHOW";
+  return status !== "CANCELLED" && status !== "NO_SHOW" && status !== "ARCHIVED";
 }
 
 export function isOperationScheduled(status: OperationStatus) {
-  return status !== "CANCELLED" && status !== "POSTPONED";
+  return status !== "CANCELLED" && status !== "POSTPONED" && status !== "ARCHIVED";
 }
 
 export function canEditAppointmentSlot(status: AppointmentStatus) {
-  return status === "PLANNED" || status === "CONFIRMED";
+  return status === "PLANNED" || status === "CONFIRMED" || status === "NO_SHOW";
 }
 
 export function canEditOperationSlot(status: OperationStatus) {
@@ -103,7 +105,7 @@ type AppointmentInput = Omit<Appointment, "id" | "status">;
 export function saveAppointment(data: ClinicData, id: string | undefined, input: AppointmentInput, status: AppointmentStatus): ClinicData {
   const current = id ? getRecord(data.appointments, id) : undefined;
   check(current ? appointmentStatusChoices(current.status).includes(status) : status === "PLANNED", "Ce changement de statut est indisponible.");
-  check(!current || appointmentTransitions[current.status].length, "Ce rendez-vous est en lecture seule.");
+  check(!current || appointmentTransitions[current.status].length, "Modification indisponible.");
 
   const canEdit = !current || canEditAppointmentSlot(current.status);
   const appointment: Appointment = {
@@ -119,7 +121,8 @@ export function saveAppointment(data: ClinicData, id: string | undefined, input:
   const consultation = data.consultations.find((entry) => entry.appointmentId === appointment.id);
   check(!consultation || (consultation.patientId === appointment.patientId && consultation.doctorId === appointment.doctorId), "Le patient et le médecin sont déjà associés à une consultation.");
 
-  if (isAppointmentScheduled(appointment.status)) {
+  const appointmentSlotChanged = !current || current.date !== appointment.date || current.startTime !== appointment.startTime || current.endTime !== appointment.endTime || current.roomId !== appointment.roomId || current.doctorId !== appointment.doctorId;
+  if (isAppointmentScheduled(appointment.status) && appointmentSlotChanged) {
     const overlapping = data.appointments.filter((entry) => entry.id !== appointment.id && isAppointmentScheduled(entry.status) && overlaps(appointment, entry));
     check(!overlapping.some((entry) => entry.doctorId === appointment.doctorId), "Ce médecin a déjà un rendez-vous sur ce créneau.");
     check(!appointment.roomId || !overlapping.some((entry) => entry.roomId === appointment.roomId), "Cette salle est déjà réservée sur ce créneau.");
@@ -151,6 +154,7 @@ export function saveConsultation(data: ClinicData, id: string | undefined, input
     appointmentId,
     notes: input.notes.trim(),
     diagnosis: input.diagnosis.trim(),
+    prescriptions: input.prescriptions ?? current?.prescriptions ?? [],
     createdAt: current?.createdAt ?? now,
     validatedAt: validate ? now : null,
   };
@@ -165,8 +169,15 @@ export function saveOperation(data: ClinicData, id: string | undefined, input: O
   check(!current || operationTransitions[current.status].length, "Cette opération est en lecture seule.");
 
   const canEdit = !current || canEditOperationSlot(current.status);
+  const linkedAppointment = input.appointmentId ? data.appointments.find((entry) => entry.id === input.appointmentId) : undefined;
+  check(!input.appointmentId || linkedAppointment, "Sélectionnez un rendez-vous valide.");
+  if (linkedAppointment) {
+    check(linkedAppointment.patientId === input.patientId, "Le rendez-vous ne correspond pas au patient sélectionné.");
+    check(isAppointmentScheduled(linkedAppointment.status), "Ce rendez-vous ne peut pas être associé à une opération.");
+    check(!data.operations.some((entry) => entry.id !== (current?.id ?? "") && entry.appointmentId === input.appointmentId), "Ce rendez-vous est déjà associé à une opération.");
+  }
   const operation: Operation = {
-    ...(canEdit ? { ...input, title: input.title.trim(), teamIds: [...new Set(input.teamIds)].filter((id) => id !== input.responsibleDoctorId) } : current),
+    ...(canEdit ? { ...input, ...(linkedAppointment ? { patientId: linkedAppointment.patientId, responsibleDoctorId: linkedAppointment.doctorId } : {}), title: input.title.trim(), teamIds: [...new Set(input.teamIds)] } : current),
     id: current?.id ?? crypto.randomUUID(),
     report: input.report.trim(),
     status,
@@ -186,9 +197,20 @@ export function saveOperation(data: ClinicData, id: string | undefined, input: O
     const participants = new Set([operation.responsibleDoctorId, ...operation.teamIds]);
     check(!overlapping.some((entry) => entry.roomId === operation.roomId), "Ce bloc est déjà réservé sur ce créneau.");
     check(!overlapping.some((entry) => [entry.responsibleDoctorId, ...entry.teamIds].some((id) => participants.has(id))), "Un membre de l’équipe est déjà affecté à une opération sur ce créneau.");
+    const conflictingAppointment = data.appointments.find((entry) => {
+      if (entry.id === operation.appointmentId || !isAppointmentScheduled(entry.status)) return false;
+      const appointmentSlot: ScheduleSlot = { date: entry.date, startTime: entry.startTime, endTime: entry.endTime, roomId: entry.roomId };
+      return overlaps(operation, appointmentSlot) && participants.has(entry.doctorId);
+    });
+    check(!conflictingAppointment, "Le médecin ou un membre de l’équipe a déjà un rendez-vous sur ce créneau.");
   }
 
-  return { ...data, operations: replaceRecord(data.operations, operation) };
+  const updatedAppointments = operation.appointmentId && linkedAppointment
+    ? data.appointments.map((appointment) => appointment.id === operation.appointmentId
+      ? { ...appointment, date: operation.date, startTime: operation.startTime, endTime: operation.endTime, roomId: operation.roomId }
+      : appointment)
+    : data.appointments;
+  return { ...data, appointments: updatedAppointments, operations: replaceRecord(data.operations, operation) };
 }
 
 export function addInventoryItem(data: ClinicData, input: Omit<InventoryItem, "id"> & { quantity?: string }): ClinicData {

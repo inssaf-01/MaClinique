@@ -2,7 +2,6 @@ import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import type { AuthUser } from "./auth.types";
-import { permissionsForRoles } from "./permissions";
 
 type LoginUser = { id: string; email: string; displayName: string; passwordHash?: string | null; isPlatformAdmin?: boolean; organizationLinks: { organizationId: string; active: boolean; role: string }[]; doctorProfile: { id: string } | null };
 
@@ -19,10 +18,13 @@ export class AuthService {
   }
 
   async refresh(rawToken: string) {
+    if (!rawToken) throw new UnauthorizedException("Refresh token manquant.");
     const tokenHash = this.hashToken(rawToken);
     const row = await (this.prisma as any).refreshToken.findUnique({ where: { tokenHash }, include: { user: { include: { organizationLinks: true, doctorProfile: true } } } });
     if (!row || row.revokedAt || row.expiresAt <= new Date()) throw new UnauthorizedException("Refresh token invalide ou expiré.");
-    await (this.prisma as any).refreshToken.update({ where: { id: row.id }, data: { revokedAt: new Date() } });
+    // Rotation atomique : un refresh token déjà utilisé ne peut pas être rejoué.
+    const rotated = await (this.prisma as any).refreshToken.updateMany({ where: { id: row.id, revokedAt: null, expiresAt: { gt: new Date() } }, data: { revokedAt: new Date() } });
+    if (rotated.count !== 1) throw new UnauthorizedException("Refresh token déjà utilisé ou expiré.");
     const session = await this.createSession(row.user as LoginUser);
     return { ...session, refreshToken: await this.createRefreshToken(row.userId) };
   }
@@ -36,15 +38,31 @@ export class AuthService {
     if (!membership && !user.isPlatformAdmin) throw new UnauthorizedException("Aucun établissement actif pour ce compte.");
     const organizationId = membership?.organizationId ?? "";
     const roles = user.organizationLinks.filter((link) => link.organizationId === organizationId && link.active).map((link) => link.role);
-    const fallbackPermissions = permissionsForRoles(roles);
-    const permissionRows = await (this.prisma as any).rolePermission.findMany({ where: { role: { in: roles }, permission: { isActive: true } }, include: { permission: true } }).catch(() => [] as { permission: { code: string } }[]);
-    const dynamicPermissions = permissionRows.map((row: { permission: { code: string } }) => row.permission.code) as string[];
-    const effectivePermissions: string[] = permissionRows.length ? [...new Set(dynamicPermissions)] : fallbackPermissions;
+    // L'administrateur plateforme n'est pas membre d'un établissement : ses
+    // droits sont donc la totalité des permissions actives définies en base.
+    // Pour les autres comptes, les droits proviennent exclusivement des
+    // liaisons RolePermission persistées.
+    const permissionRows = user.isPlatformAdmin
+      ? await (this.prisma as any).permission.findMany({ where: { isActive: true }, select: { code: true } }).catch(() => [] as { code: string }[])
+      : await (this.prisma as any).rolePermission.findMany({ where: { role: { in: roles }, permission: { isActive: true } }, include: { permission: true } }).catch(() => [] as { permission: { code: string } }[]);
+    const dynamicPermissions: string[] = user.isPlatformAdmin
+      ? (permissionRows as { code: string }[]).map((row) => row.code)
+      : (permissionRows as { permission: { code: string } }[]).map((row) => row.permission.code);
+    const effectivePermissions: string[] = [...new Set(dynamicPermissions)];
     const authUser: AuthUser = { userId: user.id, organizationId, doctorId: user.doctorProfile?.id ?? null, roles, permissions: effectivePermissions, isPlatformAdmin: Boolean(user.isPlatformAdmin) };
     return { accessToken: this.sign(authUser), user: { id: user.id, name: user.displayName, email: user.email, doctorId: authUser.doctorId, organizationId, roles, permissions: authUser.permissions, isPlatformAdmin: user.isPlatformAdmin } };
   }
 
-  private async createRefreshToken(userId: string) { const raw = randomBytes(48).toString("base64url"); await (this.prisma as any).refreshToken.create({ data: { tokenHash: this.hashToken(raw), userId, expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) } }); return raw; }
+  private async createRefreshToken(userId: string) {
+    const raw = randomBytes(48).toString("base64url");
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    // Le secret brut reste uniquement dans le cookie httpOnly ; seule son empreinte est persistée en base.
+    await (this.prisma as any).$transaction([
+      (this.prisma as any).refreshToken.deleteMany({ where: { userId, OR: [{ expiresAt: { lte: new Date() } }, { revokedAt: { not: null } }] } }),
+      (this.prisma as any).refreshToken.create({ data: { tokenHash: this.hashToken(raw), userId, expiresAt } }),
+    ]);
+    return raw;
+  }
   private hashToken(token: string) { return createHash("sha256").update(token).digest("hex"); }
 
   verify(token: string): AuthUser {

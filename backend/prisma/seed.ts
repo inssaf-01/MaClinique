@@ -11,14 +11,22 @@ const ids = {
   operationRoom: "66666666-6666-4666-8666-666666666666",
   adminUser: "77777777-7777-4777-8777-777777777777",
   organizationAdminUser: "88888888-8888-4888-8888-888888888888",
+  assistantDoctorUser: "22222222-2222-4222-8222-222222222223",
+  assistantDoctor: "33333333-3333-4333-8333-333333333334",
+  secondAssistantDoctorUser: "22222222-2222-4222-8222-222222222224",
+  secondAssistantDoctor: "33333333-3333-4333-8333-333333333335",
+  nurseUser: "22222222-2222-4222-8222-222222222225",
+  nurse: "33333333-3333-4333-8333-333333333336",
+  secondNurseUser: "22222222-2222-4222-8222-222222222226",
+  secondNurse: "33333333-3333-4333-8333-333333333337",
 };
 
 const rolePermissionCodes: Record<string, string[]> = {
-  ADMIN: ["patients:read", "patients:write", "appointments:read", "appointments:write", "consultations:read", "consultations:write", "prescriptions:write", "operations:read", "operations:write", "stock:read", "stock:write", "staff:read", "staff:write", "organization:settings"],
-  DOCTOR: ["patients:read", "patients:write", "appointments:read", "appointments:write", "consultations:read", "consultations:write", "prescriptions:write", "operations:read", "operations:write", "stock:read"],
-  NURSE: ["patients:read", "appointments:read", "consultations:read", "operations:read", "operations:write", "stock:read", "stock:write"],
+  ADMIN: ["patients:read", "patients:write", "appointments:read", "appointments:write", "medical-records:read", "medical-records:write", "consultations:read", "consultations:write", "prescriptions:write", "operative-records:read", "operative-records:write", "operations:read", "operations:write", "stock:read", "stock:write", "staff:read", "staff:write", "organization:settings"],
+  DOCTOR: ["patients:read", "patients:write", "appointments:read", "appointments:write", "medical-records:read", "medical-records:write", "consultations:read", "consultations:write", "prescriptions:write", "operative-records:read", "operative-records:write", "operations:read", "operations:write", "stock:read"],
+  NURSE: ["patients:read", "appointments:read", "medical-records:read", "consultations:read", "operative-records:read", "operations:read", "operations:write", "stock:read", "stock:write"],
   SECRETARY: ["patients:read", "patients:write", "appointments:read", "appointments:write", "stock:read"],
-  PATIENT: ["appointments:read", "consultations:read"],
+  PATIENT: ["appointments:read", "medical-records:read", "consultations:read"],
 };
 
 function passwordHash(password: string) { const salt = randomBytes(16).toString("hex"); return `${salt}:${scryptSync(password, salt, 64).toString("hex")}`; }
@@ -26,10 +34,10 @@ function passwordHash(password: string) { const salt = randomBytes(16).toString(
 async function main() {
   const db = prisma as any;
   const permissionRows = [
-    ["patients:read", "Patients — lecture"], ["patients:write", "Patients — modification"], ["appointments:read", "Rendez-vous — lecture"], ["appointments:write", "Rendez-vous — modification"], ["consultations:read", "Consultations — lecture"], ["consultations:write", "Consultations — modification"], ["prescriptions:write", "Ordonnances — modification"], ["operations:read", "Opérations — lecture"], ["operations:write", "Opérations — modification"], ["stock:read", "Stocks — lecture"], ["stock:write", "Stocks — modification"], ["staff:read", "Professionnels — lecture"], ["staff:write", "Professionnels — modification"], ["organization:settings", "Paramètres établissement"],
+    ["patients:read", "Patients — lecture"], ["patients:write", "Patients — modification"], ["appointments:read", "Rendez-vous — lecture"], ["appointments:write", "Rendez-vous — modification"], ["medical-records:read", "Dossiers médicaux — lecture"], ["medical-records:write", "Dossiers médicaux — modification"], ["consultations:read", "Notes médicales — lecture"], ["consultations:write", "Notes médicales — modification"], ["prescriptions:write", "Ordonnances — modification"], ["operative-records:read", "Dossiers opératoires — lecture"], ["operative-records:write", "Dossiers opératoires — modification"], ["operations:read", "Opérations — lecture"], ["operations:write", "Opérations — modification"], ["stock:read", "Stocks — lecture"], ["stock:write", "Stocks — modification"], ["staff:read", "Professionnels — lecture"], ["staff:write", "Professionnels — modification"], ["organization:settings", "Paramètres établissement"],
   ] as const;
   const parameterRows = [
-    ["APPOINTMENT_TYPE", "CONSULTATION", "Consultation"], ["APPOINTMENT_TYPE", "FOLLOW_UP", "Suivi"], ["APPOINTMENT_TYPE", "CONTROL", "Contrôle"], ["APPOINTMENT_TYPE", "URGENT", "Urgence"], ["APPOINTMENT_TYPE", "REMOTE", "Téléconsultation"],
+    ["APPOINTMENT_TYPE", "CONSULTATION", "Consultation"], ["APPOINTMENT_TYPE", "OPERATION", "Opération"], ["APPOINTMENT_TYPE", "FOLLOW_UP", "Suivi"], ["APPOINTMENT_TYPE", "CONTROL", "Contrôle"], ["APPOINTMENT_TYPE", "URGENT", "Urgence"], ["APPOINTMENT_TYPE", "REMOTE", "Téléconsultation"],
     ["ROOM_TYPE", "CONSULTATION", "Salle de consultation"], ["ROOM_TYPE", "LABORATORY", "Laboratoire"], ["ROOM_TYPE", "OPERATING", "Bloc opératoire"], ["ROOM_TYPE", "EMERGENCY", "Urgences"],
     ["SERVICE_TYPE", "GENERAL_MEDICINE", "Médecine générale"], ["SERVICE_TYPE", "SURGERY", "Chirurgie"], ["SERVICE_TYPE", "NURSING", "Soins infirmiers"],
   ] as const;
@@ -51,10 +59,159 @@ async function main() {
   await prisma.department.upsert({ where: { id: ids.department }, update: { name: "Médecine générale" }, create: { id: ids.department, organizationId: ids.organization, name: "Médecine générale" } });
   await prisma.room.upsert({ where: { id: ids.consultationRoom }, update: { code: "CONS-001", name: "Salle de consultation 1", type: "CONSULTATION", isOperatingRoom: false, isActive: true }, create: { id: ids.consultationRoom, organizationId: ids.organization, code: "CONS-001", name: "Salle de consultation 1", type: "CONSULTATION", isOperatingRoom: false, isActive: true } });
   await prisma.room.upsert({ where: { id: ids.operationRoom }, update: { code: "OP-001", name: "Bloc opératoire 1", type: "OPERATION", isOperatingRoom: true, isActive: true }, create: { id: ids.operationRoom, organizationId: ids.organization, code: "OP-001", name: "Bloc opératoire 1", type: "OPERATION", isOperatingRoom: true, isActive: true } });
+
+  // Stock de démonstration : articles, lots, quantités initiales et mouvements.
+  const stockItems = [
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000030001", "Gants nitrile", "CONSUMABLE", "boîte", true],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000030002", "Seringues 5 ml", "CONSUMABLE", "boîte", true],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000030003", "Oxymètre de pouls", "DEVICE", "pièce", false],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000030004", "Kit petite chirurgie", "INSTRUMENT", "kit", true],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000030005", "Compresses stériles", "CONSUMABLE", "paquet", true],
+  ] as const;
+  for (const [id, name, type, unit, trackLot] of stockItems) {
+    await prisma.inventoryItem.upsert({ where: { id }, update: { name, type, unit, trackLot }, create: { id, organizationId: ids.organization, name, type, unit, trackLot } });
+  }
+  const stockLots = [
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000031001", stockItems[0][0], "GN-2026-01", "2028-01-31", "120"],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000031002", stockItems[1][0], "SER-2026-02", "2029-02-28", "80"],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000031003", stockItems[2][0], null, null, "6"],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000031004", stockItems[3][0], "KPC-2026-01", "2030-12-31", "12"],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000031005", stockItems[4][0], "CMP-2026-03", "2028-03-31", "45"],
+  ] as const;
+  for (const [id, inventoryItemId, lotNumber, expiresAt, quantity] of stockLots) {
+    await prisma.stockLot.upsert({ where: { id }, update: { inventoryItemId, lotNumber, expiresAt: expiresAt ? new Date(`${expiresAt}T00:00:00Z`) : null, quantity }, create: { id, inventoryItemId, lotNumber, expiresAt: expiresAt ? new Date(`${expiresAt}T00:00:00Z`) : null, quantity } });
+    const movementId = `${id.slice(0, -1)}1`;
+    await prisma.stockMovement.upsert({ where: { id: movementId }, update: { stockLotId: id, type: "INBOUND", quantity, reason: "Stock initial" }, create: { id: movementId, stockLotId: id, type: "INBOUND", quantity, reason: "Stock initial" } });
+  }
   await prisma.user.upsert({ where: { id: ids.adminUser }, update: { displayName: "Administrateur MaClinique", passwordHash: passwordHash("Admin123!"), isPlatformAdmin: true }, create: { id: ids.adminUser, email: "admin@maclinique.local", displayName: "Administrateur MaClinique", passwordHash: passwordHash("Admin123!"), isPlatformAdmin: true } });
   await prisma.user.upsert({ where: { id: ids.organizationAdminUser }, update: { displayName: "Administrateur Clinique Atlas", passwordHash: passwordHash("HopitalAdmin123!") }, create: { id: ids.organizationAdminUser, email: "admin.hopital@maclinique.local", displayName: "Administrateur Clinique Atlas", passwordHash: passwordHash("HopitalAdmin123!") } });
   await prisma.organizationMember.upsert({ where: { organizationId_userId_role: { organizationId: ids.organization, userId: ids.organizationAdminUser, role: "ADMIN" } }, update: { active: true }, create: { organizationId: ids.organization, userId: ids.organizationAdminUser, role: "ADMIN" } });
-  console.log("Comptes créés : medecin@maclinique.local / Medecin123! ; admin@maclinique.local / Admin123!");
+
+  const additionalDoctors = [
+    [ids.assistantDoctorUser, ids.assistantDoctor, "Dr Salma El Idrissi", "salma.elidrissi@maclinique.local", "Cardiologie", "SalmaMedecin123!"],
+    [ids.secondAssistantDoctorUser, ids.secondAssistantDoctor, "Dr Karim Bennani", "karim.bennani@maclinique.local", "Chirurgie", "KarimMedecin123!"],
+  ] as const;
+  for (const [userId, doctorId, displayName, email, specialty, password] of additionalDoctors) {
+    await prisma.user.upsert({ where: { id: userId }, update: { displayName, passwordHash: passwordHash(password) }, create: { id: userId, email, displayName, passwordHash: passwordHash(password) } });
+    await prisma.doctor.upsert({ where: { id: doctorId }, update: { userId, specialty }, create: { id: doctorId, userId, specialty } });
+    await prisma.organizationMember.upsert({ where: { organizationId_userId_role: { organizationId: ids.organization, userId, role: "DOCTOR" } }, update: { active: true }, create: { organizationId: ids.organization, userId, role: "DOCTOR" } });
+  }
+  const additionalNurses = [
+    [ids.nurseUser, ids.nurse, "Infirmière Leïla Alaoui", "leila.alaoui@maclinique.local", "Bloc opératoire", "LeilaInfirmier123!"],
+    [ids.secondNurseUser, ids.secondNurse, "Infirmier Adam Tazi", "adam.tazi@maclinique.local", "Anesthésie", "AdamInfirmier123!"],
+  ] as const;
+  for (const [userId, nurseId, displayName, email, department, password] of additionalNurses) {
+    await prisma.user.upsert({ where: { id: userId }, update: { displayName, passwordHash: passwordHash(password) }, create: { id: userId, email, displayName, passwordHash: passwordHash(password) } });
+    await prisma.nurse.upsert({ where: { id: nurseId }, update: { userId, department }, create: { id: nurseId, userId, department } });
+    await prisma.organizationMember.upsert({ where: { organizationId_userId_role: { organizationId: ids.organization, userId, role: "NURSE" } }, update: { active: true }, create: { organizationId: ids.organization, userId, role: "NURSE" } });
+  }
+
+  // Jeu de données de démonstration rattaché au médecin de test.
+  const demoPatients = [
+    ["90000000-0000-4000-8000-000000000001", "Amine", "Fatouaki", "MC-DEMO-001", "0600000001"],
+    ["90000000-0000-4000-8000-000000000002", "Selma", "Youssri", "MC-DEMO-002", "0600000002"],
+    ["90000000-0000-4000-8000-000000000003", "Nadia", "Bennani", "MC-DEMO-003", "0600000003"],
+    ["90000000-0000-4000-8000-000000000004", "Omar", "El Idrissi", "MC-DEMO-004", "0600000004"],
+    ["90000000-0000-4000-8000-000000000005", "Leïla", "Alaoui", "MC-DEMO-005", "0600000005"],
+    ["90000000-0000-4000-8000-000000000006", "Yassine", "Tazi", "MC-DEMO-006", "0600000006"],
+    ["90000000-0000-4000-8000-000000000007", "Sara", "Naciri", "MC-DEMO-007", "0600000007"],
+    ["90000000-0000-4000-8000-000000000008", "Hicham", "Berrada", "MC-DEMO-008", "0600000008"],
+  ] as const;
+  for (const [id, firstName, lastName, cin, phone] of demoPatients) {
+    await prisma.patient.upsert({ where: { id }, update: { firstName, lastName, cin, phone }, create: { id, firstName, lastName, cin, phone, dateOfBirth: new Date("1988-05-15T00:00:00.000Z") } });
+    await prisma.patientOrganization.upsert({ where: { patientId_organizationId: { patientId: id, organizationId: ids.organization } }, update: {}, create: { patientId: id, organizationId: ids.organization } });
+    await prisma.medicalRecord.upsert({ where: { organizationId_patientId_doctorId: { organizationId: ids.organization, patientId: id, doctorId: ids.doctor } }, update: {}, create: { organizationId: ids.organization, patientId: id, doctorId: ids.doctor } });
+  }
+
+  // Patient de test avec carte de séjour pour vérifier l'affichage de l'identité.
+  const residencePatient = { id: "90000000-0000-4000-8000-000000000009", firstName: "Nour", lastName: "El Amrani", passportCode: "MA-P99882", phone: "0600000009" };
+  await prisma.patient.upsert({
+    where: { id: residencePatient.id },
+    update: { firstName: residencePatient.firstName, lastName: residencePatient.lastName, cin: null, passportCode: residencePatient.passportCode, phone: residencePatient.phone },
+    create: { id: residencePatient.id, firstName: residencePatient.firstName, lastName: residencePatient.lastName, cin: null, passportCode: residencePatient.passportCode, phone: residencePatient.phone, dateOfBirth: new Date("1992-09-21T00:00:00.000Z") },
+  });
+  await prisma.patientOrganization.upsert({ where: { patientId_organizationId: { patientId: residencePatient.id, organizationId: ids.organization } }, update: {}, create: { patientId: residencePatient.id, organizationId: ids.organization } });
+  await prisma.medicalRecord.upsert({ where: { organizationId_patientId_doctorId: { organizationId: ids.organization, patientId: residencePatient.id, doctorId: ids.doctor } }, update: {}, create: { organizationId: ids.organization, patientId: residencePatient.id, doctorId: ids.doctor } });
+
+  const demoAppointments = [
+    ["91000000-0000-4000-8000-000000000001", demoPatients[0][0], "2026-12-10T09:00:00.000Z", "2026-12-10T09:30:00.000Z", "PLANNED", "CONSULTATION", "Première consultation"],
+    ["91000000-0000-4000-8000-000000000002", demoPatients[1][0], "2026-12-10T10:00:00.000Z", "2026-12-10T10:30:00.000Z", "CONFIRMED", "FOLLOW_UP", "Suivi tension artérielle"],
+    ["91000000-0000-4000-8000-000000000003", demoPatients[2][0], "2026-12-10T11:00:00.000Z", "2026-12-10T11:30:00.000Z", "ARRIVED", "CONTROL", "Contrôle annuel"],
+    ["91000000-0000-4000-8000-000000000004", demoPatients[3][0], "2026-12-10T14:00:00.000Z", "2026-12-10T14:30:00.000Z", "PLANNED", "CONSULTATION", "Douleurs abdominales"],
+    ["91000000-0000-4000-8000-000000000005", demoPatients[4][0], "2026-12-11T09:30:00.000Z", "2026-12-11T10:00:00.000Z", "CONFIRMED", "URGENT", "Résultat d’analyse à revoir"],
+    ["91000000-0000-4000-8000-000000000006", demoPatients[5][0], "2026-12-11T11:00:00.000Z", "2026-12-11T12:30:00.000Z", "PLANNED", "OPERATION", "Intervention du genou"],
+    ["91000000-0000-4000-8000-000000000007", demoPatients[6][0], "2026-12-12T10:30:00.000Z", "2026-12-12T12:00:00.000Z", "CONFIRMED", "OPERATION", "Chirurgie ambulatoire"],
+    ["91000000-0000-4000-8000-000000000008", demoPatients[7][0], "2026-12-15T15:00:00.000Z", "2026-12-15T15:30:00.000Z", "PLANNED", "CONSULTATION", "Bilan de santé"],
+    ["91000000-0000-4000-8000-000000000009", demoPatients[0][0], "2026-12-10T16:00:00.000Z", "2026-12-10T16:30:00.000Z", "ARRIVED", "URGENT", "Douleur aiguë à évaluer"],
+    ["91000000-0000-4000-8000-000000000010", demoPatients[1][0], "2026-12-11T11:00:00.000Z", "2026-12-11T11:30:00.000Z", "CONFIRMED", "CONSULTATION", "Consultation de suivi"],
+    ["91000000-0000-4000-8000-000000000011", demoPatients[2][0], "2026-12-11T13:00:00.000Z", "2026-12-11T13:30:00.000Z", "PLANNED", "REMOTE", "Téléconsultation de résultats"],
+    ["91000000-0000-4000-8000-000000000012", demoPatients[3][0], "2026-12-12T09:00:00.000Z", "2026-12-12T09:30:00.000Z", "PLANNED", "URGENT", "Fièvre persistante"],
+    ["91000000-0000-4000-8000-000000000013", demoPatients[4][0], "2026-12-12T14:00:00.000Z", "2026-12-12T14:30:00.000Z", "CONFIRMED", "FOLLOW_UP", "Suivi post-traitement"],
+    ["91000000-0000-4000-8000-000000000014", demoPatients[5][0], "2026-12-13T08:30:00.000Z", "2026-12-13T10:00:00.000Z", "PLANNED", "OPERATION", "Arthroscopie du genou"],
+    ["91000000-0000-4000-8000-000000000015", demoPatients[6][0], "2026-12-14T11:00:00.000Z", "2026-12-14T12:00:00.000Z", "CONFIRMED", "OPERATION", "Chirurgie ambulatoire"],
+    ["91000000-0000-4000-8000-000000000016", demoPatients[7][0], "2026-12-15T09:00:00.000Z", "2026-12-15T09:30:00.000Z", "COMPLETED", "CONTROL", "Contrôle de cicatrice"],
+    ["91000000-0000-4000-8000-000000000017", demoPatients[0][0], "2026-12-16T10:00:00.000Z", "2026-12-16T10:30:00.000Z", "PLANNED", "OTHER", "Échange avec le patient"],
+    ["91000000-0000-4000-8000-000000000018", demoPatients[2][0], "2026-12-17T15:00:00.000Z", "2026-12-17T15:30:00.000Z", "ARRIVED", "URGENT", "Résultats à interpréter rapidement"],
+    ["91000000-0000-4000-8000-000000000019", demoPatients[0][0], "2026-12-18T10:00:00.000Z", "2026-12-18T11:30:00.000Z", "PLANNED", "OPERATION", "Petite intervention programmée"],
+  ] as const;
+  for (const [id, patientId, startsAt, endsAt, status, type, reason] of demoAppointments) {
+    const medicalRecord = await prisma.medicalRecord.findUniqueOrThrow({ where: { organizationId_patientId_doctorId: { organizationId: ids.organization, patientId, doctorId: ids.doctor } } });
+    await prisma.appointment.upsert({ where: { id }, update: { patientId, doctorId: ids.doctor, medicalRecordId: medicalRecord.id, roomId: type === "OPERATION" ? ids.operationRoom : ids.consultationRoom, startsAt: new Date(startsAt), endsAt: new Date(endsAt), status, type, reason }, create: { id, organizationId: ids.organization, patientId, doctorId: ids.doctor, medicalRecordId: medicalRecord.id, roomId: type === "OPERATION" ? ids.operationRoom : ids.consultationRoom, startsAt: new Date(startsAt), endsAt: new Date(endsAt), status, type, reason } });
+  }
+
+  const notes = [
+    ["92000000-0000-4000-8000-000000000001", demoPatients[0][0], demoAppointments[0][0], "Diagnostic initial", "Patient en bon état général. Contrôle recommandé dans trois mois.", true],
+    ["92000000-0000-4000-8000-000000000002", demoPatients[1][0], demoAppointments[1][0], "Hypertension stabilisée", "Poursuite du traitement et mesure de la tension à domicile.", true],
+    ["92000000-0000-4000-8000-000000000003", demoPatients[2][0], demoAppointments[2][0], "Bilan normal", "Aucun signe d’alerte. Prochain contrôle dans un an.", true],
+    ["92000000-0000-4000-8000-000000000004", demoPatients[3][0], demoAppointments[3][0], "Douleurs abdominales à explorer", "Prescrire une échographie et revoir le patient avec les résultats.", false],
+  ] as const;
+  for (const [id, patientId, appointmentId, diagnosis, notesText, validated] of notes) {
+    const medicalRecord = await prisma.medicalRecord.findUniqueOrThrow({ where: { organizationId_patientId_doctorId: { organizationId: ids.organization, patientId, doctorId: ids.doctor } } });
+    await prisma.consultation.upsert({ where: { id }, update: { patientId, doctorId: ids.doctor, appointmentId, medicalRecordId: medicalRecord.id, diagnosis, notes: notesText, status: validated ? "VALIDATED" : "DRAFT", validatedAt: validated ? new Date("2026-12-09T16:00:00.000Z") : null }, create: { id, organizationId: ids.organization, patientId, doctorId: ids.doctor, appointmentId, medicalRecordId: medicalRecord.id, diagnosis, notes: notesText, status: validated ? "VALIDATED" : "DRAFT", validatedAt: validated ? new Date("2026-12-09T16:00:00.000Z") : null } });
+  }
+
+  const demoMedications = [
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000040001", "Paracétamol", "Comprimé", "1 g"],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000040002", "Amoxicilline", "Gélule", "500 mg"],
+    ["aaaaaaaa-aaaa-4aaa-8aaa-000000040003", "Ibuprofène", "Comprimé", "400 mg"],
+  ] as const;
+  for (const [id, name, form, strength] of demoMedications) await prisma.medication.upsert({ where: { id }, update: { name, form, strength }, create: { id, name, form, strength } });
+  const demoPrescriptions = [
+    ["94000000-0000-4000-8000-000000000001", notes[0][0], demoAppointments[0][0], true, [[demoMedications[0][0], "1 comprimé", "Matin et soir", "5 jours", "Après le repas"]]],
+    ["94000000-0000-4000-8000-000000000002", notes[1][0], demoAppointments[1][0], true, [[demoMedications[1][0], "1 gélule", "Toutes les 8 heures", "7 jours", "Terminer la cure"] , [demoMedications[0][0], "1 comprimé", "Si douleur", "5 jours", "Ne pas dépasser 3 par jour"]]],
+    ["94000000-0000-4000-8000-000000000003", notes[3][0], demoAppointments[3][0], false, [[demoMedications[2][0], "1 comprimé", "Après le repas", "3 jours", "Brouillon à valider"]]],
+  ] as const;
+  for (const [id, consultationId, appointmentId, validated, items] of demoPrescriptions) {
+    await prisma.prescription.upsert({ where: { id }, update: { consultationId, appointmentId, validatedAt: validated ? new Date("2026-12-10T09:00:00.000Z") : null }, create: { id, consultationId, appointmentId, validatedAt: validated ? new Date("2026-12-10T09:00:00.000Z") : null } });
+    await prisma.prescriptionItem.deleteMany({ where: { prescriptionId: id } });
+    for (const [medicationId, dosage, frequency, duration, instructions] of items) await prisma.prescriptionItem.create({ data: { prescriptionId: id, medicationId, dosage, frequency, duration, instructions } });
+  }
+
+  const demoOperations = [
+    ["93000000-0000-4000-8000-000000000001", demoPatients[5][0], demoAppointments[5][0], "Intervention du genou", "2026-12-11T11:00:00.000Z", "2026-12-11T12:30:00.000Z", "PLANNED"],
+    ["93000000-0000-4000-8000-000000000002", demoPatients[6][0], demoAppointments[6][0], "Chirurgie ambulatoire", "2026-12-12T10:30:00.000Z", "2026-12-12T12:00:00.000Z", "CONFIRMED"],
+    ["93000000-0000-4000-8000-000000000003", demoPatients[5][0], demoAppointments[13][0], "Arthroscopie du genou", "2026-12-13T08:30:00.000Z", "2026-12-13T10:00:00.000Z", "PREPARATION"],
+    ["93000000-0000-4000-8000-000000000004", demoPatients[6][0], demoAppointments[14][0], "Chirurgie ambulatoire", "2026-12-14T11:00:00.000Z", "2026-12-14T12:00:00.000Z", "IN_PROGRESS"],
+    ["93000000-0000-4000-8000-000000000005", demoPatients[0][0], demoAppointments[18][0], "Petite intervention programmée", "2026-12-18T10:00:00.000Z", "2026-12-18T11:30:00.000Z", "PLANNED"],
+  ] as const;
+  for (const [id, patientId, appointmentId, title, scheduledStart, scheduledEnd, status] of demoOperations) {
+    await prisma.operation.upsert({ where: { id }, update: { patientId, appointmentId, responsibleDoctorId: ids.doctor, departmentId: ids.department, roomId: ids.operationRoom, title, scheduledStart: new Date(scheduledStart), scheduledEnd: new Date(scheduledEnd), status }, create: { id, organizationId: ids.organization, patientId, appointmentId, responsibleDoctorId: ids.doctor, departmentId: ids.department, roomId: ids.operationRoom, title, scheduledStart: new Date(scheduledStart), scheduledEnd: new Date(scheduledEnd), status } });
+  }
+  const operationTeamRows = [
+    [demoOperations[0][0], ids.assistantDoctor, "SURGEON"], [demoOperations[0][0], ids.nurse, "INSTRUMENT_NURSE"], [demoOperations[0][0], ids.secondNurse, "ANESTHESIA_NURSE"],
+    [demoOperations[1][0], ids.assistantDoctor, "ASSISTANT"], [demoOperations[1][0], ids.secondAssistantDoctor, "ANESTHESIOLOGIST"], [demoOperations[1][0], ids.nurse, "CIRCULATING_NURSE"],
+    [demoOperations[2][0], ids.secondAssistantDoctor, "SURGEON"], [demoOperations[2][0], ids.secondNurse, "INSTRUMENT_NURSE"], [demoOperations[2][0], ids.nurse, "CIRCULATING_NURSE"],
+    [demoOperations[3][0], ids.assistantDoctor, "SURGEON"], [demoOperations[3][0], ids.secondAssistantDoctor, "ASSISTANT"], [demoOperations[3][0], ids.secondNurse, "ANESTHESIA_NURSE"],
+    [demoOperations[4][0], ids.secondAssistantDoctor, "SURGEON"], [demoOperations[4][0], ids.nurse, "INSTRUMENT_NURSE"], [demoOperations[4][0], ids.secondNurse, "CIRCULATING_NURSE"],
+  ] as const;
+  await prisma.operationTeam.deleteMany({ where: { operationId: { in: demoOperations.map(([id]) => id) } } });
+  for (const [operationId, personId, role] of operationTeamRows) {
+    const doctor = await prisma.doctor.findUnique({ where: { id: personId }, select: { id: true } });
+    if (doctor) await prisma.operationTeam.create({ data: { operationId, doctorId: doctor.id, role } });
+    else await prisma.operationTeam.create({ data: { operationId, nurseId: personId, role } });
+  }
+  console.log("Comptes créés : medecin@maclinique.local / Medecin123! ; salma.elidrissi@maclinique.local / SalmaMedecin123! ; karim.bennani@maclinique.local / KarimMedecin123! ; leila.alaoui@maclinique.local / LeilaInfirmier123! ; adam.tazi@maclinique.local / AdamInfirmier123! ; admin@maclinique.local / Admin123! ; admin.hopital@maclinique.local / HopitalAdmin123!");
+  console.log(`Données de démonstration : ${demoPatients.length} patients, ${demoAppointments.length} rendez-vous, ${notes.length} notes médicales, ${demoOperations.length} opérations.`);
 }
 
 main().finally(() => prisma.$disconnect());

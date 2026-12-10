@@ -1,8 +1,9 @@
 export const clinicSections = {
   agenda: "Agenda",
+  historiqueRdv: "Historique des rendez-vous",
   patients: "Patients",
-  consultations: "Consultations",
-  operations: "Opérations",
+  consultations: "Dossiers médicaux",
+  operations: "Dossiers opératoires",
   stocks: "Stocks et matériel",
   documents: "Documents",
   parametres: "Paramètres",
