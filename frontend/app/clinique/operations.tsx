@@ -11,11 +11,13 @@ import { useClinic } from "./clinic-provider";
 import { getAuthSession } from "../auth-client";
 import { bySchedule, clinicDay, formatDay, matchesSearch, operationStatuses, patientName, recordName, type ClinicData, type Operation, type OperationStatus } from "./model";
 import { canEditOperationSlot, operationStatusChoices, saveOperation } from "./rules";
+import { useLanguage } from "../i18n";
 
 const href = "/operations";
 
 export function OperationsView({ editor }: { editor?: string }) {
   const clinic = useClinic();
+  const { t } = useLanguage();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -32,6 +34,7 @@ export function OperationsView({ editor }: { editor?: string }) {
   return (
     <>
       <ModuleHeading title="Dossiers opératoires" description="Interventions, équipes, blocs et comptes rendus opératoires." action={{ href: `${href}?nouveau=1`, label: "Planifier une opération" }} />
+      {clinic?.error && <p className="form-error" role="alert">{clinic.error}</p>}
       {data ? (
         <section className="panel module-panel" aria-label="Planning opératoire">
           <div className="module-toolbar">
@@ -42,7 +45,7 @@ export function OperationsView({ editor }: { editor?: string }) {
           <PaginatedTable headers={["Intervention", "Date et horaire", scopedDoctor ? "Bloc" : "Bloc et équipe", "Statut", "Actions"]} items={results} getKey={(entry) => entry.id} emptyLabel="Aucune intervention ne correspond à ces critères." renderRow={(entry) => <tr key={entry.id}>
             <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${entry.id}`} scroll={false}>{entry.title}</Link><small>{patientName(data.patients, entry.patientId)}</small></th>
             <td className="cell-lines nowrap"><span>{formatDay(entry.date)}</span><small>{entry.startTime} – {entry.endTime}</small></td>
-            <td className="cell-lines"><span>{recordName(data.rooms, entry.roomId)}</span>{!scopedDoctor && <small>{recordName(data.doctors, entry.responsibleDoctorId)}</small>}<small className="operation-team-preview">{entry.teamIds.length ? `${entry.teamIds.length} membre${entry.teamIds.length > 1 ? "s" : ""} · ${entry.teamIds.map((id) => recordName([...data.doctors, ...data.nurses], id)).filter((name) => name !== "—").join(", ")}` : "Équipe à définir"}</small></td>
+            <td className="cell-lines"><span>{recordName(data.rooms, entry.roomId)}</span>{!scopedDoctor && <small>{recordName(data.doctors, entry.responsibleDoctorId)}</small>}<small className="operation-team-preview">{entry.teamIds.length ? `${entry.teamIds.length} ${t(entry.teamIds.length > 1 ? "membres" : "membre")} · ${entry.teamIds.map((id) => recordName([...data.doctors, ...data.nurses], id)).filter((name) => name !== "—").join(", ")}` : t("Équipe à définir")}</small></td>
             <td><StatusPill {...operationStatuses[entry.status]} /></td>
             <td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${entry.id}`} scroll={false} title="Modifier" aria-label={`Modifier ${entry.title}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label={`Archiver ${entry.title}`} onClick={() => setMessage("L’archivage des opérations sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td>
           </tr>} />
@@ -57,6 +60,7 @@ export function OperationsView({ editor }: { editor?: string }) {
 }
 
 export function OperationEditor({ data, operation, closeHref = href }: { data: ClinicData; operation?: Operation; closeHref?: string }) {
+  const { t } = useLanguage();
   const session = getAuthSession();
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
@@ -82,8 +86,8 @@ export function OperationEditor({ data, operation, closeHref = href }: { data: C
       <div className="operation-editor-intro">
         <div className="operation-editor-icon" aria-hidden="true"><ClipboardList size={20} /></div>
         <div>
-          <strong className="operation-title">{operation?.title || "Nouvelle intervention"}</strong>
-          <span>{operation ? `${patientName(data.patients, operation.patientId)} · Dossier opératoire` : "Préparez l’intervention et son équipe en quelques étapes."}</span>
+          <strong className="operation-title">{operation?.title || t("Nouvelle intervention")}</strong>
+          <span>{operation ? `${patientName(data.patients, operation.patientId)} · ${t("Dossier opératoire")}` : t("Préparez l’intervention et son équipe en quelques étapes.")}</span>
         </div>
         {operation && <StatusPill {...operationStatuses[operation.status]} />}
       </div>
@@ -95,8 +99,7 @@ export function OperationEditor({ data, operation, closeHref = href }: { data: C
         report: readField(fields, "report"),
       }, status)}>
         <fieldset className="form-grid operation-form-grid" disabled={slotLocked}>
-          {operation && <input type="hidden" name="title" value={operation.title} />}
-          {!operation && <Field label="Nom de l’intervention" wide><input name="title" placeholder="Ex. Ablation de la vésicule" maxLength={160} required /></Field>}
+          <Field label="Nom de l’intervention" wide><input name="title" defaultValue={operation?.title ?? ""} placeholder="Ex. Ablation de la vésicule" maxLength={160} required /></Field>
           {operation ? <input type="hidden" name="patientId" value={patientId} /> : <PatientField patients={data.patients} value={patientId} onChange={(value) => { setPatientId(value); setAppointmentId(""); }} />}
           <Field label="Rendez-vous opératoire" wide>
             <SelectMenu name="appointmentId" value={appointmentId} onChange={setAppointmentId} ariaLabel="Rendez-vous existant" disabled={!patientId || !patientAppointments.length} placeholder={!patientId ? "Sélectionnez d’abord un patient" : patientAppointments.length ? "Sélectionner un rendez-vous" : "Aucun rendez-vous pour ce patient"} options={patientAppointments.map((entry) => ({ value: entry.id, label: `${entry.date} · ${entry.startTime}–${entry.endTime} · ${entry.reason || "Rendez-vous"}${entry.type === "OPERATION" ? " · Opération" : ""}` }))} />
@@ -106,16 +109,16 @@ export function OperationEditor({ data, operation, closeHref = href }: { data: C
           <Field label="Service">
             <SelectMenu name="departmentId" defaultValue={operation?.departmentId ?? ""} required ariaLabel="Service" placeholder="Sélectionner un service" options={data.departments.map((department) => ({ value: department.id, label: department.name }))} />
           </Field>
-          <><div className="operation-section-heading field-wide"><CalendarDays size={16} /><span>{linkedAppointment ? "Créneau de l’intervention" : "Planification"}</span><small>{linkedAppointment ? "Ajustez la date, les horaires ou le bloc si nécessaire." : "Choisissez le bloc et le créneau de l’intervention."}</small></div><ScheduleFields key={`${linkedAppointment?.id ?? "direct-slot"}-${effectiveSlot.date}-${effectiveSlot.startTime}-${effectiveSlot.endTime}-${effectiveSlot.roomId}`} slot={effectiveSlot} rooms={data.rooms.filter((room) => room.type === "OPERATION" || room.isOperatingRoom)} requiredRoom /></>
+          <><div className="operation-section-heading field-wide"><CalendarDays size={16} /><span>{linkedAppointment ? t("Créneau de l’intervention") : t("Planification")}</span><small>{linkedAppointment ? t("Ajustez la date, les horaires ou le bloc si nécessaire.") : t("Choisissez le bloc et le créneau de l’intervention.")}</small></div><ScheduleFields key={`${linkedAppointment?.id ?? "direct-slot"}-${effectiveSlot.date}-${effectiveSlot.startTime}-${effectiveSlot.endTime}-${effectiveSlot.roomId}`} slot={effectiveSlot} rooms={data.rooms.filter((room) => room.type === "OPERATION" || room.isOperatingRoom)} requiredRoom /></>
           <fieldset className="checkbox-group operation-team field-wide">
-            <legend><Users size={16} /> Équipe de l’opération</legend>
-            <div className="operation-team-group"><strong>Médecins</strong>{data.doctors.map((person) => <label key={person.id}><input type="checkbox" name="teamIds" value={person.id} defaultChecked={operation?.teamIds.includes(person.id)} />{person.name}</label>)}</div>
-            <div className="operation-team-group"><strong>Infirmiers</strong>{data.nurses.map((person) => <label key={person.id}><input type="checkbox" name="teamIds" value={person.id} defaultChecked={operation?.teamIds.includes(person.id)} />{person.name}</label>)}</div>
+            <legend><Users size={16} /> {t("Équipe de l’opération")}</legend>
+            <div className="operation-team-group"><strong>{t("Médecins")}</strong>{data.doctors.map((person) => <label key={person.id}><input type="checkbox" name="teamIds" value={person.id} defaultChecked={operation?.teamIds.includes(person.id)} />{person.name}</label>)}</div>
+            <div className="operation-team-group"><strong>{t("Infirmiers")}</strong>{data.nurses.map((person) => <label key={person.id}><input type="checkbox" name="teamIds" value={person.id} defaultChecked={operation?.teamIds.includes(person.id)} />{person.name}</label>)}</div>
           </fieldset>
         </fieldset>
 
         {operation && <div className="operation-section operation-section-secondary">
-          <div className="operation-section-heading"><FileText size={16} /><span>Suivi de l’intervention</span><small>Actualisez le statut et consignez le compte rendu.</small></div>
+          <div className="operation-section-heading"><FileText size={16} /><span>{t("Suivi de l’intervention")}</span><small>{t("Actualisez le statut et consignez le compte rendu.")}</small></div>
           {readOnly ? <div className="operation-readonly-status"><span>Statut actuel</span><StatusPill {...operationStatuses[operation.status]} /></div> : (
             <Field label="Statut">
               <SelectMenu name="status" value={status} onChange={(value) => setStatus(value as OperationStatus)} ariaLabel="Statut de l’opération" options={choices.map((choice) => ({ value: choice, label: operationStatuses[choice].label }))} />

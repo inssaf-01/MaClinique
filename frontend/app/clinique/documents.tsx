@@ -6,11 +6,13 @@ import { EditorDialog, EditorForm, EditorUnavailable, Field, LoadingPanel, Modul
 import { useClinic } from "./clinic-provider";
 import { documentTypes, formatRecordedDate, matchesSearch, patientName, type ClinicData, type DocumentReference } from "./model";
 import { addDocument } from "./rules";
+import { useLanguage } from "../i18n";
 
 const href = "/documents";
 
 export function DocumentsView({ editor, consultationId }: { editor?: string; consultationId?: string }) {
   const clinic = useClinic();
+  const { t } = useLanguage();
   const [query, setQuery] = useState("");
   const data = clinic?.data;
   const documents = data?.documents.map((document) => {
@@ -26,7 +28,7 @@ export function DocumentsView({ editor, consultationId }: { editor?: string; con
       {data ? (
         <section className="panel module-panel" aria-label="Registre des documents">
           <div className="module-toolbar"><SearchField label="Rechercher un document" value={query} onChange={setQuery} /></div>
-          <PaginatedTable headers={["Titre", "Type", "Patient", "Ajouté le"]} items={results} getKey={({ document }) => document.id} emptyLabel="Aucun document ne correspond à la recherche." renderRow={({ document, patient }) => <tr key={document.id}><th scope="row"><Link className="record-link" href={`${href}?fiche=${document.id}`} scroll={false}>{document.title}</Link></th><td>{documentTypes[document.type]}</td><td>{patient}</td><td className="nowrap">{formatRecordedDate(document.createdAt)}</td></tr>} />
+          <PaginatedTable headers={["Titre", "Type", "Patient", "Ajouté le"]} items={results} getKey={({ document }) => document.id} emptyLabel="Aucun document ne correspond à la recherche." renderRow={({ document, patient }) => <tr key={document.id}><th scope="row"><Link className="record-link" href={`${href}?fiche=${document.id}`} scroll={false}>{document.title}</Link></th><td>{t(documentTypes[document.type])}</td><td>{patient}</td><td className="nowrap">{formatRecordedDate(document.createdAt)}</td></tr>} />
         </section>
       ) : <LoadingPanel />}
 
@@ -35,9 +37,9 @@ export function DocumentsView({ editor, consultationId }: { editor?: string; con
         <EditorDialog key={selected.document.id} title={selected.document.title} closeHref={href}>
           <EditorForm closeHref={href}>
             <dl className="record-details">
-              <div><dt>Type</dt><dd>{documentTypes[selected.document.type]}</dd></div>
-              <div><dt>Patient</dt><dd>{selected.patient}</dd></div>
-              <div><dt>Ajouté le</dt><dd>{formatRecordedDate(selected.document.createdAt)}</dd></div>
+              <div><dt>{t("Type")}</dt><dd>{t(documentTypes[selected.document.type])}</dd></div>
+              <div><dt>{t("Patient")}</dt><dd>{selected.patient}</dd></div>
+              <div><dt>{t("Ajouté le")}</dt><dd>{formatRecordedDate(selected.document.createdAt)}</dd></div>
             </dl>
             <Link className="record-link" href={`/consultations?fiche=${selected.document.consultationId}`}>Ouvrir la consultation</Link>
           </EditorForm>

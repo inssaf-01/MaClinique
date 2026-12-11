@@ -1,34 +1,85 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
-import { IsEmail, IsOptional, IsString, IsUUID, MinLength } from "class-validator";
+import { Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
+import { OrganizationMemberRole } from "@prisma/client";
+import { ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
 import type { Request } from "express";
 import { AuthGuard } from "../auth/auth.guard";
 import type { AuthUser } from "../auth/auth.types";
 import { AdminService } from "./admin.service";
 import { permissions } from "../auth/permissions";
 
+const userRoles = [...Object.values(OrganizationMemberRole), "PLATFORM_ADMIN"];
+type UserRole = OrganizationMemberRole | "PLATFORM_ADMIN";
+
 class StaffDto {
   @IsUUID() organizationId!: string;
   @IsEmail() email!: string;
   @IsString() @MinLength(2) displayName!: string;
   @IsString() @MinLength(8) password!: string;
-  @IsOptional() @IsString() specialty?: string;
+  @ValidateIf((_, value) => value !== undefined) @IsString() @MaxLength(120) specialty?: string;
   @IsOptional() @IsString() department?: string;
 }
 
-class UserDto {
+class StaffAffiliationDto {
+  @IsUUID() userId!: string;
+  @IsUUID() organizationId!: string;
+  @IsIn(["DOCTOR", "NURSE"]) role!: "DOCTOR" | "NURSE";
+}
+
+class RoleAssignmentDto {
+  @ValidateIf((_, value) => value !== undefined) @IsIn(userRoles) role?: UserRole;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray() @ArrayNotEmpty() @ArrayUnique() @IsIn(userRoles, { each: true }) roles?: UserRole[];
+}
+
+class UserDto extends RoleAssignmentDto {
   @IsOptional() @IsUUID() organizationId?: string;
   @IsEmail() email!: string;
   @IsString() @MinLength(2) displayName!: string;
   @IsString() @MinLength(8) password!: string;
-  @IsString() role!: "PLATFORM_ADMIN" | "ADMIN" | "DOCTOR" | "NURSE" | "SECRETARY" | "PATIENT";
-  @IsOptional() @IsString() specialty?: string;
+  @ValidateIf((_, value) => value !== undefined) @IsString() @MaxLength(120) specialty?: string;
   @IsOptional() @IsString() department?: string;
+  @ValidateIf((_, value) => value !== undefined) @IsUUID() patientId?: string;
 }
-class UserUpdateDto { @IsOptional() @IsEmail() email?: string; @IsOptional() @IsString() @MinLength(2) displayName?: string; @IsOptional() @IsString() role?: string; }
-class OrganizationDto { @IsString() @MinLength(2) name!: string; @IsString() type!: "CABINET" | "HOSPITAL"; @IsOptional() rooms?: unknown; }
-class OrganizationUpdateDto { @IsOptional() @IsString() @MinLength(2) name?: string; @IsOptional() @IsString() type?: "CABINET" | "HOSPITAL"; @IsOptional() rooms?: unknown; }
+class UserUpdateDto extends RoleAssignmentDto {
+  @IsOptional() @IsEmail() email?: string;
+  @IsOptional() @IsString() @MinLength(2) displayName?: string;
+  @ValidateIf((_, value) => value !== undefined) @IsString() @MaxLength(120) specialty?: string;
+  @IsOptional() @IsUUID() patientId?: string | null;
+}
+class PatientLinkQuery {
+  @IsUUID() organizationId!: string;
+  @ValidateIf((_, value) => value !== undefined) @IsUUID() userId?: string;
+}
+class UserMembershipQuery {
+  @IsOptional() @IsUUID() organizationId?: string;
+  @IsOptional() @IsIn(userRoles) role?: UserRole;
+}
+class OrganizationDto {
+  @IsString() @MinLength(2) name!: string;
+  @IsIn(["CABINET", "HOSPITAL"]) type!: "CABINET" | "HOSPITAL";
+  @IsOptional() rooms?: unknown;
+  @IsArray() @ArrayNotEmpty({ message: "Sélectionnez au moins un pays pour l’établissement." }) @IsUUID("4", { each: true }) countryIds!: string[];
+}
+class OrganizationUpdateDto {
+  @IsOptional() @IsString() @MinLength(2) name?: string;
+  @IsOptional() @IsIn(["CABINET", "HOSPITAL"]) type?: "CABINET" | "HOSPITAL";
+  @IsOptional() rooms?: unknown;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray() @ArrayNotEmpty({ message: "Sélectionnez au moins un pays pour l’établissement." }) @IsUUID("4", { each: true }) countryIds?: string[];
+}
+
+class CountryDto {
+  @IsString() @Matches(/^[a-z]{2}$/i, { message: "Le code pays doit contenir deux lettres." }) code!: string;
+  @IsString() @MaxLength(120) name!: string;
+}
+class ActiveStateDto { @IsBoolean() isActive!: boolean; }
 
 class PermissionDto { @IsString() code!: string; @IsString() @MinLength(2) label!: string; @IsOptional() @IsString() description?: string; }
+class ParameterCategoryDto {
+  @IsString() code!: string;
+  @IsString() label!: string;
+  @IsOptional() @IsString() description?: string;
+}
 class ParameterDto { @IsString() category!: string; @IsString() code!: string; @IsString() @MinLength(2) label!: string; @IsOptional() @IsString() description?: string; }
 class RolePermissionsDto { @IsString({ each: true }) codes!: string[]; }
 
@@ -40,27 +91,48 @@ export class AdminController {
   @Post("doctors")
   addDoctor(@Req() request: Request & { user?: AuthUser }, @Body() body: StaffDto) {
     this.assertStaffAdmin(request.user);
+    this.assertOrganizationScope(request.user, body.organizationId);
     return this.admin.addDoctor(body);
   }
 
   @Post("nurses")
   addNurse(@Req() request: Request & { user?: AuthUser }, @Body() body: StaffDto) {
     this.assertStaffAdmin(request.user);
+    this.assertOrganizationScope(request.user, body.organizationId);
     return this.admin.addNurse(body);
+  }
+
+  @Post("staff/affiliations")
+  addStaffAffiliation(@Req() request: Request & { user?: AuthUser }, @Body() body: StaffAffiliationDto) {
+    this.assertPlatformAdmin(request.user);
+    return this.admin.addStaffAffiliation(body);
   }
 
   @Post("users")
   addUser(@Req() request: Request & { user?: AuthUser }, @Body() body: UserDto) {
     this.assertStaffAdmin(request.user);
-    if (!request.user?.isPlatformAdmin && (body.role === "PLATFORM_ADMIN" || body.organizationId !== request.user?.organizationId)) throw new ForbiddenException("Un administrateur d’établissement ne peut gérer que son établissement et ne peut pas créer un administrateur plateforme.");
+    if (!request.user.isPlatformAdmin && (body.role === "PLATFORM_ADMIN" || body.roles?.includes("PLATFORM_ADMIN") || body.organizationId !== request.user.organizationId)) {
+      throw new ForbiddenException("Un administrateur d’établissement ne peut gérer que son établissement et ne peut pas créer un administrateur plateforme.");
+    }
     return this.admin.addUser(body);
   }
 
+  @Get("patient-links")
+  patientLinks(@Req() request: Request & { user?: AuthUser }, @Query() query: PatientLinkQuery) {
+    this.assertStaffAdmin(request.user);
+    this.assertOrganizationScope(request.user, query.organizationId);
+    return this.admin.getPatientLinks(query.organizationId, query.userId);
+  }
+
   @Put("users/:id")
-  updateUser(@Req() request: Request & { user?: AuthUser }, @Param("id") id: string, @Body() body: UserUpdateDto) { this.assertStaffAdmin(request.user); return this.admin.updateUser(id, body); }
+  updateUser(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Query() query: UserMembershipQuery, @Body() body: UserUpdateDto) {
+    return this.admin.updateUser(id, body, this.userScope(request.user, query));
+  }
 
   @Patch("users/:id/archive")
-  archiveUser(@Req() request: Request & { user?: AuthUser }, @Param("id") id: string) { this.assertStaffAdmin(request.user); return this.admin.archiveUser(id); }
+  archiveUser(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Query() query: UserMembershipQuery) {
+    return this.admin.archiveUser(id, this.userScope(request.user, query));
+  }
 
   @Post("organizations")
   addOrganization(@Req() request: Request & { user?: AuthUser }, @Body() body: OrganizationDto) { this.assertPlatformAdmin(request.user); return this.admin.addOrganization(body); }
@@ -76,6 +148,18 @@ export class AdminController {
 
   @Get("permissions")
   getPermissions(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getPermissions(); }
+
+  @Get("parameter-categories")
+  getParameterCategories(@Req() request: Request & { user?: AuthUser }) {
+    this.assertPlatformAdmin(request.user);
+    return this.admin.getParameterCategories();
+  }
+
+  @Post("parameter-categories")
+  createParameterCategory(@Req() request: Request & { user?: AuthUser }, @Body() body: ParameterCategoryDto) {
+    this.assertPlatformAdmin(request.user);
+    return this.admin.createParameterCategory(body);
+  }
 
   @Get("parameters")
   getParameters(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getParameters(); }
@@ -102,14 +186,39 @@ export class AdminController {
   @Get("organizations")
   getOrganizations(@Req() request: Request & { user?: AuthUser }) { this.assertStaffAdmin(request.user); return this.admin.getOrganizations(request.user?.isPlatformAdmin ? undefined : request.user?.organizationId); }
 
+  @Get("countries")
+  getCountries(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getCountries(); }
+
+  @Post("countries")
+  createCountry(@Req() request: Request & { user?: AuthUser }, @Body() body: CountryDto) { this.assertPlatformAdmin(request.user); return this.admin.saveCountry(body); }
+
+  @Put("countries/:id")
+  updateCountry(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Body() body: CountryDto) { this.assertPlatformAdmin(request.user); return this.admin.saveCountry(body, id); }
+
+  @Patch("countries/:id/state")
+  setCountryState(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Body() body: ActiveStateDto) { this.assertPlatformAdmin(request.user); return this.admin.setCountryState(id, body.isActive); }
+
+  @Patch("organizations/:id/state")
+  setOrganizationState(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Body() body: ActiveStateDto) { this.assertPlatformAdmin(request.user); return this.admin.setOrganizationState(id, body.isActive); }
+
   @Post("permissions")
   createPermission(@Req() request: Request & { user?: AuthUser }, @Body() body: PermissionDto) { this.assertPlatformAdmin(request.user); return this.admin.createPermission(body); }
 
   @Put("roles/:role/permissions")
   setRolePermissions(@Req() request: Request & { user?: AuthUser }, @Param("role") role: string, @Body() body: RolePermissionsDto) { this.assertPlatformAdmin(request.user); return this.admin.setRolePermissions(role.toUpperCase(), body.codes); }
 
-  private assertStaffAdmin(user?: AuthUser) {
+  private assertStaffAdmin(user?: AuthUser): asserts user is AuthUser {
     if (!user?.isPlatformAdmin && !(user?.roles.includes("ADMIN") && user.permissions.includes(permissions.STAFF_WRITE))) throw new ForbiddenException("Privilège insuffisant pour gérer les professionnels.");
+  }
+
+  private assertOrganizationScope(user: AuthUser, organizationId: string) {
+    if (!user.isPlatformAdmin && user.organizationId !== organizationId) throw new ForbiddenException("Un administrateur d’établissement ne peut gérer que son établissement.");
+  }
+
+  private userScope(user: AuthUser | undefined, query: UserMembershipQuery) {
+    this.assertStaffAdmin(user);
+    if (query.organizationId) this.assertOrganizationScope(user, query.organizationId);
+    return { organizationId: user.isPlatformAdmin ? query.organizationId : user.organizationId, isPlatformAdmin: user.isPlatformAdmin, role: query.role };
   }
 
   private assertPlatformAdmin(user?: AuthUser) { if (!user?.isPlatformAdmin) throw new ForbiddenException("Action réservée à l’administration de la plateforme."); }

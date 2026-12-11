@@ -85,3 +85,13 @@ Comptes locaux créés par le seed : `medecin@maclinique.local` / `Medecin123!` 
 
 La base locale MaClinique est séparée de GoldEval. Voir [backend/prisma/local-database.md](backend/prisma/local-database.md).
 
+## Envoi du code de réinitialisation
+
+Applique les migrations du backend avec `npm run prisma:migrate:deploy`. Dans `backend/.env`, renseigne `AUTH_SECRET` avec un secret aléatoire d’au moins 32 octets. Tu peux en générer un avec `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"`.
+
+Ajoute `GMAIL_SMTP_USER="inssafbrihi123@gmail.com"` et renseigne `GMAIL_SMTP_APP_PASSWORD` avec un mot de passe d’application créé sur ce compte Gmail après activation de la validation en deux étapes. Redémarre le backend. [Aide Google sur les mots de passe d’application](https://support.google.com/accounts/answer/185833?hl=fr)
+
+Depuis `/login`, choisis « Mot de passe oublié ? » et saisis l’adresse du compte MaClinique. Gmail envoie un code à six chiffres à l’adresse enregistrée sur le compte. Pour tester avec le compte de démonstration sur une base locale, ajoute `NODE_ENV=development` et `PASSWORD_RESET_DEMO_ACCOUNT="medecin@maclinique.local"` dans `backend/.env`. Les codes de ce seul compte de démonstration seront envoyés à la boîte Gmail configurée.
+
+La table `PasswordResetEvent` enregistre les demandes, le résultat de l’envoi SMTP, les vérifications refusées, les limites atteintes et les réinitialisations réussies. Les adresses e-mail et IP y figurent sous forme d’empreintes. L’acceptation SMTP indique que Gmail a accepté le message.
+

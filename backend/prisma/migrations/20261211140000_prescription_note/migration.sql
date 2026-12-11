@@ -1,0 +1,1 @@
+ALTER TABLE "Prescription" ADD COLUMN IF NOT EXISTS "note" TEXT;

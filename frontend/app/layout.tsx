@@ -3,6 +3,7 @@ import "./globals.css";
 import "./clinique/clinic.css";
 import { ClinicProvider } from "./clinique/clinic-provider";
 import { ClinicShell } from "./clinique/shell";
+import { LanguageProvider } from "./i18n";
 
 export const metadata: Metadata = {
   title: { default: "MaClinique · Tableau de bord", template: "%s · MaClinique" },
@@ -14,7 +15,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="fr">
       <body>
-        <ClinicProvider><ClinicShell>{children}</ClinicShell></ClinicProvider>
+        <LanguageProvider><ClinicProvider><ClinicShell>{children}</ClinicShell></ClinicProvider></LanguageProvider>
       </body>
     </html>
   );

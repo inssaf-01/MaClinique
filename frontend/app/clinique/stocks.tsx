@@ -7,11 +7,13 @@ import { EditorDialog, EditorForm, EditorUnavailable, Field, LoadingPanel, Modul
 import { useClinic } from "./clinic-provider";
 import { formatQuantity, formatRecordedDate, inventoryTypes, matchesSearch, stockBalance, type ClinicData, type InventoryItem } from "./model";
 import { addInventoryItem, addStockMovement } from "./rules";
+import { useLanguage } from "../i18n";
 
 const href = "/stocks";
 
 export function StocksView({ editor }: { editor?: string }) {
   const clinic = useClinic();
+  const { t } = useLanguage();
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string>();
   const data = clinic?.data;
@@ -25,7 +27,7 @@ export function StocksView({ editor }: { editor?: string }) {
         <section className="panel module-panel" aria-label="Inventaire du matériel">
           <div className="module-toolbar"><SearchField label="Rechercher du matériel" value={query} onChange={setQuery} /></div>
           {message && <p className="form-notice" role="status">{message}</p>}
-          <PaginatedTable headers={["Matériel", "Type", "Quantité disponible", "Unité", "Actions"]} items={results} getKey={(item) => item.id} emptyLabel="Aucun matériel ne correspond à la recherche." renderRow={(item) => <tr key={item.id}><th scope="row"><Link className="record-link" href={`${href}?fiche=${item.id}`} scroll={false}>{item.name}</Link></th><td>{inventoryTypes[item.type]}</td><td>{formatQuantity(stockBalance(data.stockMovements, item.id))}</td><td>{item.unit}</td><td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${item.id}`} scroll={false} title="Modifier le stock" aria-label={`Modifier le stock de ${item.name}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label={`Archiver ${item.name}`} onClick={() => setMessage("L’archivage du matériel sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td></tr>} />
+          <PaginatedTable headers={["Matériel", "Type", "Quantité disponible", "Unité", "Actions"]} items={results} getKey={(item) => item.id} emptyLabel="Aucun matériel ne correspond à la recherche." renderRow={(item) => <tr key={item.id}><th scope="row"><Link className="record-link" href={`${href}?fiche=${item.id}`} scroll={false}>{item.name}</Link></th><td>{t(inventoryTypes[item.type])}</td><td>{formatQuantity(stockBalance(data.stockMovements, item.id))}</td><td>{item.unit}</td><td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${item.id}`} scroll={false} title={t("Modifier le stock")} aria-label={`${t("Modifier le stock")} ${item.name}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title={t("Archiver")} aria-label={`${t("Archiver")} ${item.name}`} onClick={() => setMessage(t("L’archivage du matériel sera disponible avec le statut d’archivage."))}><Archive size={15} /></button></td></tr>} />
         </section>
       ) : <LoadingPanel />}
 
@@ -58,6 +60,7 @@ function InventoryEditor() {
 }
 
 function MovementEditor({ data, item }: { data: ClinicData; item: InventoryItem }) {
+  const { t } = useLanguage();
   const movements = data.stockMovements.filter((entry) => entry.itemId === item.id).reverse();
   return (
     <EditorDialog title={item.name} closeHref={href}>
@@ -69,7 +72,7 @@ function MovementEditor({ data, item }: { data: ClinicData; item: InventoryItem 
           <Field label="Motif" wide><input name="reason" maxLength={160} required /></Field>
         </div>
         <div className="movement-history">
-          <h3>Historique des mouvements</h3>
+          <h3>{t("Historique des mouvements")}</h3>
           {movements.length ? (
             <ul>
               {movements.map((movement) => (
@@ -79,7 +82,7 @@ function MovementEditor({ data, item }: { data: ClinicData; item: InventoryItem 
                 </li>
               ))}
             </ul>
-          ) : <p className="form-note">Aucun mouvement enregistré.</p>}
+          ) : <p className="form-note">{t("Aucun mouvement enregistré.")}</p>}
         </div>
       </EditorForm>
     </EditorDialog>

@@ -83,8 +83,8 @@ export type Consultation = {
   status?: "DRAFT" | "VALIDATED" | "ARCHIVED";
   prescriptions?: Prescription[];
 };
-export type PrescriptionItem = { id: string; medicationId: string; medicationName: string; dosage: string; frequency: string; duration: string; instructions: string };
-export type Prescription = { id: string; consultationId: string; appointmentId: string; validatedAt: string | null; items: PrescriptionItem[] };
+export type PrescriptionItem = { id: string; medicationId: string; medicationName: string; dosage: string; frequency: string; duration: string; instructions: string; quantity?: number | null; countryId?: string };
+export type Prescription = { id: string; consultationId: string; appointmentId: string; validatedAt: string | null; note?: string; items: PrescriptionItem[] };
 
 export type Operation = ScheduleSlot & {
   id: string;
@@ -122,11 +122,17 @@ export type DocumentReference = {
 };
 
 type NamedRecord = { id: string; name: string };
+export type Country = NamedRecord & { code: string; isActive?: boolean };
+export type Medication = NamedRecord & { form?: string; strength?: string; countryId?: string; countryName?: string };
+export type PrescriptionParameter = { category: string; code: string; label: string };
 
 export type ClinicData = {
-  organization: { name: string; city: string; type: "CABINET" | "HOSPITAL" };
-  doctors: NamedRecord[];
+  organization: { id?: string; name: string; city: string; type: "CABINET" | "HOSPITAL"; countryIds?: string[] };
+  countries: Country[];
+  doctors: (NamedRecord & { specialty?: string | null })[];
   nurses: NamedRecord[];
+  medications: Medication[];
+  prescriptionParameters: PrescriptionParameter[];
   departments: NamedRecord[];
   rooms: (NamedRecord & { code?: string; isOperatingRoom: boolean; isActive?: boolean; type?: RoomType | string })[];
   patients: Patient[];
@@ -165,7 +171,8 @@ export function shiftDay(day: string, offset: number) {
 }
 
 export function formatDay(day: string, options?: Intl.DateTimeFormatOptions) {
-  return new Intl.DateTimeFormat("fr", {
+  const locale = typeof document !== "undefined" && document.documentElement.lang === "en" ? "en-US" : "fr-FR";
+  return new Intl.DateTimeFormat(locale, {
     ...(options ?? { day: "numeric", month: "short", year: "numeric" }), timeZone: "UTC",
   }).format(new Date(`${day}T12:00:00Z`));
 }
@@ -192,7 +199,7 @@ export function matchesSearch(query: string, ...fields: string[]) {
   return normalizeSearch(query).split(/\s+/).every((word) => text.includes(word));
 }
 
-export function bySchedule(first: ScheduleSlot, second: ScheduleSlot) {
+export function bySchedule(first: Pick<ScheduleSlot, "date" | "startTime">, second: Pick<ScheduleSlot, "date" | "startTime">) {
   return `${first.date}T${first.startTime}`.localeCompare(`${second.date}T${second.startTime}`);
 }
 

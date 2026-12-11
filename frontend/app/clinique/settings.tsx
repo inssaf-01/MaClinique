@@ -6,29 +6,49 @@ import { ConfirmDialog, Field, LoadingPanel, ModuleHeading, readField } from "..
 import { useClinic } from "./clinic-provider";
 import type { ClinicData } from "./model";
 import { addRoom, saveOrganization } from "./rules";
+import { useLanguage } from "../i18n";
 
 export function SettingsView() {
   const clinic = useClinic();
+  const { t } = useLanguage();
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [rooms, setRooms] = useState<ClinicData["rooms"]>([]);
+  const [countryIds, setCountryIds] = useState<string[]>([]);
   const [newRoom, setNewRoom] = useState({ code: "", name: "", type: "CONSULTATION" });
   const [roomToArchive, setRoomToArchive] = useState<number | null>(null);
-  useEffect(() => { if (clinic) setRooms(clinic.data.rooms); }, [clinic?.data.rooms]);
+  useEffect(() => {
+    if (!clinic) return;
+    setRooms(clinic.data.rooms);
+    setCountryIds(clinic.data.organization.countryIds ?? []);
+  }, [clinic?.data.rooms, clinic?.data.organization.countryIds]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!clinic) return;
+    if (countryIds.length === 0) {
+      setMessage({ text: t("Sélectionnez au moins un pays pour l’établissement."), error: true });
+      return;
+    }
     const fields = new FormData(event.currentTarget);
     const failure = clinic.save((data) => {
       let updated = saveOrganization(data, {
-      name: readField(fields, "name"), city: readField(fields, "city"), type: readField(fields, "type") as ClinicData["organization"]["type"],
+      name: readField(fields, "name"), city: readField(fields, "city"), type: readField(fields, "type") as ClinicData["organization"]["type"], countryIds,
       });
       updated = { ...updated, rooms: rooms.map((room) => ({ ...room })) };
       if (newRoom.name.trim()) updated = addRoom(updated, { code: newRoom.code, name: newRoom.name.trim(), type: newRoom.type });
       return updated;
     });
-    if (!failure) setNewRoom({ code: "", name: "", type: "CONSULTATION" });
-    setMessage({ text: failure || "Paramètres enregistrés.", error: Boolean(failure) });
+    if (failure) {
+      setMessage({ text: t(failure), error: true });
+      return;
+    }
+    try {
+      await clinic.flush();
+      setNewRoom({ code: "", name: "", type: "CONSULTATION" });
+      setMessage({ text: t("Paramètres enregistrés."), error: false });
+    } catch {
+      setMessage({ text: t("L’enregistrement a échoué. Réessayez."), error: true });
+    }
   }
 
   function toggleRoom(index: number) {
@@ -50,9 +70,9 @@ export function SettingsView() {
       <ModuleHeading title="Configuration établissement" description="Identité de l’établissement et gestion de ses salles." />
       {clinic?.error && !clinic.loading ? (
         <section className="panel settings-empty" role="status">
-          <h2>Configuration indisponible</h2>
+          <h2>{t("Configuration indisponible")}</h2>
           <p>{clinic.error}</p>
-          <a className="secondary-button" href="/login">Ouvrir la connexion</a>
+          <a className="secondary-button" href="/login">{t("Ouvrir la connexion")}</a>
         </section>
       ) : clinic && !clinic.loading ? (
           <section className="panel settings-panel" aria-label="Profil de l’établissement">
@@ -63,11 +83,12 @@ export function SettingsView() {
               <Field label="Type">
                 <select name="type" defaultValue={clinic.data.organization.type}><option value="CABINET">Cabinet médical</option><option value="HOSPITAL">Hôpital</option></select>
               </Field>
+              <fieldset className="settings-countries"><legend>{t("Pays d’activité")}</legend><p className="form-note">{t("Sélectionnez au moins un pays pour l’établissement.")}</p><div className="settings-country-list">{clinic.data.countries.map((country) => <label className="settings-country-option" key={country.id}><input type="checkbox" checked={countryIds.includes(country.id)} onChange={(event) => setCountryIds((current) => event.target.checked ? [...new Set([...current, country.id])] : current.filter((id) => id !== country.id))} /><span>{country.name} <small>({country.code})</small></span></label>)}</div></fieldset>
             </div>
-            <p className="form-note">Les informations sont enregistrées dans l’établissement courant.</p>
+            <p className="form-note">{t("Les informations sont enregistrées dans l’établissement courant.")}</p>
             <fieldset className="settings-rooms"><legend>Salles de l’établissement</legend>{rooms.map((room, index) => <div className={`settings-room-row${room.isActive === false ? " room-archived" : ""}`} key={room.id}><input value={room.code ?? ""} readOnly aria-label="Code de la salle" /><input value={room.name} onChange={(event) => setRooms((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} aria-label="Nom de la salle" /><select value={room.type} onChange={(event) => setRooms((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, type: event.target.value } : item))} aria-label="Type de la salle"><option value="CONSULTATION">Consultation</option><option value="LABORATORY">Laboratoire</option><option value="OPERATION">Opération</option><option value="EMERGENCY">Urgences</option></select><button type="button" className="table-action icon-action" title={room.isActive === false ? "Restaurer la salle" : "Archiver la salle"} aria-label={room.isActive === false ? "Restaurer la salle" : "Archiver la salle"} onClick={() => toggleRoom(index)}>{room.isActive === false ? <ArchiveRestore size={16} /> : <Archive size={16} />}</button></div>)}<div className="settings-room-new"><input value={newRoom.code} onChange={(event) => setNewRoom((current) => ({ ...current, code: event.target.value }))} placeholder="Code (facultatif)" aria-label="Code de la nouvelle salle" /><input value={newRoom.name} onChange={(event) => setNewRoom((current) => ({ ...current, name: event.target.value }))} placeholder="Nom d’une nouvelle salle" aria-label="Nom de la nouvelle salle" /><select value={newRoom.type} onChange={(event) => setNewRoom((current) => ({ ...current, type: event.target.value }))} aria-label="Type de la nouvelle salle"><option value="CONSULTATION">Consultation</option><option value="LABORATORY">Laboratoire</option><option value="OPERATION">Opération</option><option value="EMERGENCY">Urgences</option></select><span /></div></fieldset>
             {message && <p className={message.error ? "form-error" : "form-notice"} role={message.error ? "alert" : "status"}>{message.text}</p>}
-            <button type="submit" className="primary-button">Enregistrer</button>
+            <button type="submit" className="primary-button">{t("Enregistrer")}</button>
           </form>
         </section>
       ) : <LoadingPanel />}

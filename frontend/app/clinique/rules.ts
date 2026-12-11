@@ -147,6 +147,25 @@ export function saveConsultation(data: ClinicData, id: string | undefined, input
   }
 
   const now = new Date().toISOString();
+  let medications = data.medications;
+  const incomingPrescriptions = input.prescriptions ?? [];
+  const existingPrescriptions = current?.prescriptions ?? [];
+  const prescriptionsToSave = incomingPrescriptions.length
+    ? [...existingPrescriptions.filter((prescription) => !incomingPrescriptions.some((incoming) => incoming.id === prescription.id)), ...incomingPrescriptions]
+    : existingPrescriptions;
+  const prescriptions = prescriptionsToSave.map((prescription) => ({
+    ...prescription,
+    validatedAt: incomingPrescriptions.some((incoming) => incoming.id === prescription.id) ? (validate ? now : null) : prescription.validatedAt,
+    items: prescription.items.map((item) => {
+      const name = item.medicationName.trim();
+      if (!name || (item.medicationId && item.medicationId !== "__new__")) return item;
+      const existing = medications.find((medication) => medication.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
+      if (existing) return { ...item, medicationId: existing.id, medicationName: existing.name };
+      const medication = { id: crypto.randomUUID(), name, form: item.dosage || "", strength: "" };
+      medications = [...medications, medication];
+      return { ...item, medicationId: medication.id, medicationName: medication.name };
+    }),
+  }));
   const consultation: Consultation = {
     id: current?.id ?? crypto.randomUUID(),
     patientId,
@@ -154,11 +173,11 @@ export function saveConsultation(data: ClinicData, id: string | undefined, input
     appointmentId,
     notes: input.notes.trim(),
     diagnosis: input.diagnosis.trim(),
-    prescriptions: input.prescriptions ?? current?.prescriptions ?? [],
+    prescriptions,
     createdAt: current?.createdAt ?? now,
     validatedAt: validate ? now : null,
   };
-  return { ...data, consultations: replaceRecord(data.consultations, consultation) };
+  return { ...data, medications, consultations: replaceRecord(data.consultations, consultation) };
 }
 
 type OperationInput = Omit<Operation, "id" | "status">;
@@ -268,5 +287,7 @@ export function saveOrganization(data: ClinicData, input: ClinicData["organizati
   const city = input.city.trim();
   check(name && city, "Renseignez le nom et la ville de l’établissement.");
   check(input.type === "CABINET" || input.type === "HOSPITAL", "Sélectionnez un type d’établissement.");
-  return { ...data, organization: { name, city, type: input.type } };
+  const countryIds = [...new Set(input.countryIds ?? data.organization.countryIds ?? [])];
+  check(countryIds.length > 0, "Sélectionnez au moins un pays pour l’établissement.");
+  return { ...data, organization: { ...data.organization, name, city, type: input.type, countryIds } };
 }

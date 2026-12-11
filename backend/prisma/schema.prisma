@@ -12,6 +12,7 @@ model User {
   email             String               @unique
   displayName       String
   passwordHash      String?
+  authVersion       Int                  @default(0)
   isPlatformAdmin   Boolean              @default(false)
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
@@ -19,7 +20,10 @@ model User {
   doctorProfile     Doctor?
   nurseProfile      Nurse?
   organizationLinks OrganizationMember[]
+  patientLinks      PatientOrganization[]
   refreshTokens     RefreshToken[]
+  passwordReset     PasswordResetChallenge?
+  passwordResetEvents PasswordResetEvent[]
 }
 
 model RefreshToken {
@@ -34,6 +38,43 @@ model RefreshToken {
   @@index([userId, expiresAt])
 }
 
+model PasswordResetChallenge {
+  userId      String   @id @db.Uuid
+  id          String   @unique @default(uuid()) @db.Uuid
+  emailKey    String   @db.Char(64)
+  codeDigest  String?  @db.Char(64)
+  authVersion Int
+  attempts    Int      @default(0)
+  expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PasswordResetEvent {
+  id          String                 @id @default(uuid()) @db.Uuid
+  type        PasswordResetEventType
+  userId      String?                @db.Uuid
+  challengeId String?                @db.Uuid
+  emailKey    String                 @db.Char(64)
+  ipKey       String                 @db.Char(64)
+  createdAt   DateTime               @default(now())
+  user        User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([emailKey, type, createdAt])
+  @@index([ipKey, type, createdAt])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+enum PasswordResetEventType {
+  REQUESTED
+  REQUEST_LIMITED
+  DELIVERY_ACCEPTED
+  DELIVERY_FAILED
+  VERIFY_REJECTED
+  VERIFY_LIMITED
+  PASSWORD_RESET
+}
+
 model Organization {
   id             String                @id @default(uuid()) @db.Uuid
   name           String
@@ -42,6 +83,7 @@ model Organization {
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
   appointments   Appointment[]
+  appointmentRequests AppointmentRequest[]
   auditEvents    AuditEvent[]
   consultations  Consultation[]
   departments    Department[]
@@ -52,11 +94,46 @@ model Organization {
   patientLinks   PatientOrganization[]
   medicalRecords MedicalRecord[]
   rooms          Room[]
+  countries      OrganizationCountry[]
+}
+
+/// Pays de référence utilisés pour distinguer l'origine réglementaire des médicaments
+/// et les pays dans lesquels un établissement exerce.
+model Country {
+  id            String                @id @default(uuid()) @db.Uuid
+  code          String                @unique
+  name          String
+  isActive      Boolean               @default(true)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  organizations OrganizationCountry[]
+  medications   Medication[]
+
+  @@index([name])
+  @@index([isActive, name])
+}
+
+model OrganizationCountry {
+  organizationId String       @db.Uuid
+  countryId      String       @db.Uuid
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  country        Country      @relation(fields: [countryId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, countryId])
+  @@index([countryId])
+}
+
+model ParameterCategory {
+  code        String      @id
+  label       String
+  description String?
+  parameters  Parameter[]
 }
 
 model Parameter {
   id             String            @id @default(uuid()) @db.Uuid
-  category       ParameterCategory
+  category       String
   code           String
   label          String
   description    String?
@@ -66,9 +143,11 @@ model Parameter {
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  categoryDefinition ParameterCategory @relation(fields: [category], references: [code], onDelete: Restrict)
 
   @@unique([category, code, organizationId])
   @@index([category, organizationId, isActive])
+  @@index([organizationId])
 }
 
 model OrganizationMember {
@@ -103,6 +182,7 @@ model RolePermission {
 
   @@unique([role, permissionId])
   @@index([role])
+  @@index([permissionId])
 }
 
 model Doctor {
@@ -111,6 +191,7 @@ model Doctor {
   licenseNumber String?
   specialty     String?
   appointments  Appointment[]
+  appointmentRequests AppointmentRequest[]
   consultations Consultation[]
   user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   operations    Operation[]     @relation("ResponsibleDoctor")
@@ -175,11 +256,16 @@ model PatientOrganization {
   id             String       @id @default(uuid()) @db.Uuid
   patientId      String       @db.Uuid
   organizationId String       @db.Uuid
+  portalUserId   String?      @db.Uuid
   reference      String?
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   patient        Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  portalUser     User?        @relation(fields: [portalUserId], references: [id], onDelete: SetNull)
+  requests       AppointmentRequest[]
 
   @@unique([patientId, organizationId])
+  @@unique([organizationId, portalUserId])
+  @@index([portalUserId])
 }
 
 model MedicalRecord {
@@ -223,9 +309,38 @@ model Appointment {
   operation      Operation?
   medicalRecord  MedicalRecord?    @relation(fields: [medicalRecordId], references: [id], onDelete: SetNull)
   prescriptions  Prescription[]
+  request        AppointmentRequest?
 
   @@index([organizationId, startsAt])
   @@index([doctorId, startsAt])
+  @@index([patientId, startsAt])
+  @@index([departmentId])
+  @@index([roomId])
+  @@index([medicalRecordId])
+}
+
+model AppointmentRequest {
+  id                String                   @id @default(uuid()) @db.Uuid
+  organizationId    String                   @db.Uuid
+  patientId         String                   @db.Uuid
+  doctorId          String                   @db.Uuid
+  appointmentId     String?                  @unique @db.Uuid
+  status            AppointmentRequestStatus @default(PENDING)
+  requestedStart    DateTime
+  requestedEnd      DateTime
+  proposedStart     DateTime?
+  proposedEnd       DateTime?
+  reason            String?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  organization      Organization             @relation(fields: [organizationId], references: [id])
+  patientLink       PatientOrganization      @relation(fields: [patientId, organizationId], references: [patientId, organizationId], onDelete: Cascade)
+  doctor            Doctor                   @relation(fields: [doctorId], references: [id])
+  appointment       Appointment?             @relation(fields: [appointmentId], references: [id])
+
+  @@index([organizationId, patientId, createdAt])
+  @@index([organizationId, doctorId, status, createdAt])
+  @@index([doctorId])
 }
 
 model Consultation {
@@ -249,6 +364,9 @@ model Consultation {
   prescriptions  Prescription[]
 
   @@index([medicalRecordId])
+  @@index([organizationId, createdAt])
+  @@index([patientId, organizationId])
+  @@index([doctorId])
 }
 
 model Prescription {
@@ -256,11 +374,13 @@ model Prescription {
   consultationId String             @db.Uuid
   appointmentId  String?            @db.Uuid
   validatedAt    DateTime?
+  note           String?
   appointment    Appointment?       @relation(fields: [appointmentId], references: [id])
   consultation   Consultation       @relation(fields: [consultationId], references: [id], onDelete: Cascade)
   items          PrescriptionItem[]
 
   @@index([appointmentId])
+  @@index([consultationId])
 }
 
 model Medication {
@@ -268,9 +388,13 @@ model Medication {
   name                 String
   form                 String?
   strength             String?
+  countryId            String                @db.Uuid
+  country              Country              @relation(fields: [countryId], references: [id], onDelete: Restrict)
   operationMedications OperationMedication[]
   prescriptionItems    PrescriptionItem[]
   stockLots            StockLot[]
+
+  @@index([countryId])
 }
 
 model PrescriptionItem {
@@ -282,8 +406,12 @@ model PrescriptionItem {
   frequency      String?
   duration       String?
   instructions   String?
+  quantity       Decimal?       @db.Decimal(10, 2)
   medication     Medication?  @relation(fields: [medicationId], references: [id])
   prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+
+  @@index([prescriptionId])
+  @@index([medicationId])
 }
 
 model Operation {
@@ -316,6 +444,10 @@ model Operation {
 
   @@index([organizationId, scheduledStart])
   @@index([roomId, scheduledStart])
+  @@index([patientId, scheduledStart])
+  @@index([responsibleDoctorId, scheduledStart])
+  @@index([departmentId])
+  @@index([consultationId])
 }
 
 model OperationTeam {
@@ -329,6 +461,10 @@ model OperationTeam {
   doctor      Doctor?           @relation(fields: [doctorId], references: [id], onDelete: Restrict)
   nurse       Nurse?            @relation(fields: [nurseId], references: [id], onDelete: Restrict)
   operation   Operation         @relation(fields: [operationId], references: [id], onDelete: Cascade)
+
+  @@index([operationId])
+  @@index([doctorId, operationId])
+  @@index([nurseId])
 }
 
 model InventoryItem {
@@ -372,6 +508,10 @@ model OperationMaterial {
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
   operation       Operation     @relation(fields: [operationId], references: [id], onDelete: Cascade)
   stockLot        StockLot?     @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
+
+  @@index([operationId])
+  @@index([inventoryItemId])
+  @@index([stockLotId])
 }
 
 model OperationMedication {
@@ -387,6 +527,10 @@ model OperationMedication {
   medication      Medication @relation(fields: [medicationId], references: [id])
   operation       Operation  @relation(fields: [operationId], references: [id], onDelete: Cascade)
   stockLot        StockLot?  @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
+
+  @@index([operationId])
+  @@index([medicationId])
+  @@index([stockLotId])
 }
 
 model StockMovement {
@@ -397,6 +541,8 @@ model StockMovement {
   reason     String?
   createdAt  DateTime          @default(now())
   stockLot   StockLot          @relation(fields: [stockLotId], references: [id])
+
+  @@index([stockLotId])
 }
 
 model AuditEvent {
@@ -412,6 +558,7 @@ model AuditEvent {
 
   @@index([organizationId, createdAt])
   @@index([entityType, entityId])
+  @@index([userId])
 }
 
 enum OrganizationType {
@@ -425,13 +572,6 @@ enum OrganizationMemberRole {
   NURSE
   SECRETARY
   PATIENT
-}
-
-enum ParameterCategory {
-  ORGANIZATION_TYPE
-  APPOINTMENT_TYPE
-  ROOM_TYPE
-  SERVICE_TYPE
 }
 
 enum AppointmentStatus {
@@ -453,6 +593,14 @@ enum AppointmentType {
   URGENT
   REMOTE
   OTHER
+}
+
+enum AppointmentRequestStatus {
+  PENDING
+  PROPOSED
+  ACCEPTED
+  DECLINED_BY_DOCTOR
+  DECLINED_BY_PATIENT
 }
 
 enum ConsultationStatus {

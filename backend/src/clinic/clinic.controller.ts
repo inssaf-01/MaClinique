@@ -18,11 +18,19 @@ export class ClinicController {
     return this.clinicService.getContext(organizationId, request.user);
   }
 
+  @Get("contexts")
+  getContexts(@Req() request: Request & { user?: AuthUser }) {
+    this.requireReadAccess(request.user);
+    if (!request.user?.organizationId) return this.clinicService.forbidden();
+    return this.clinicService.getContextsForUser(request.user);
+  }
+
   @Put("context/:organizationId")
   saveContext(@Param("organizationId", new ParseUUIDPipe()) organizationId: string, @Body() payload: unknown, @Req() request: Request & { user?: AuthUser }) {
     if (!request.user?.isPlatformAdmin && !request.user?.permissions.includes(permissions.PATIENTS_WRITE)) return this.clinicService.forbidden();
     if (request.user?.organizationId !== organizationId) return this.clinicService.forbidden();
-    return this.clinicService.saveContext(organizationId, payload);
+    const canEditOrganization = request.user.isPlatformAdmin || request.user.permissions.includes(permissions.ORGANIZATION_SETTINGS);
+    return this.clinicService.saveContext(organizationId, payload, canEditOrganization, request.user);
   }
 
   @Patch("patients/:patientId/archive")

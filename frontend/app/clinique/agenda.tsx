@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Archive, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Pencil, RotateCcw } from "lucide-react";
+import { AlertTriangle, Archive, ArrowRight, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock3, MapPin, Pencil, RotateCcw, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -9,23 +9,26 @@ import {
   PatientField, ScheduleFields, SearchField, SelectMenu, StatusPill, readField, readSchedule,
 } from "../shared/components";
 import { useClinic } from "./clinic-provider";
-import { getAuthSession } from "../auth-client";
+import { getAuthSession, switchAuthOrganization } from "../auth-client";
 import {
   appointmentStatuses, appointmentTypes, bySchedule, clinicDay, formatDay, isClinicDay, matchesSearch, patientName, recordName, shiftDay,
   type Appointment, type AppointmentStatus, type ClinicData,
 } from "./model";
 import { appointmentStatusChoices, canEditAppointmentSlot, isAppointmentScheduled, saveAppointment } from "./rules";
+import { useLanguage } from "../i18n";
 
 const href = "/agenda";
+const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
 
-export function AgendaView({ editor, initialStatus, initialDate, history = false }: { editor?: string; initialStatus?: string; initialDate?: string; history?: boolean }) {
+export function AgendaView({ editor, initialStatus, initialDate, initialStartTime, initialEndTime, initialDoctor, history = false }: { editor?: string; initialStatus?: string; initialDate?: string; initialStartTime?: string; initialEndTime?: string; initialDoctor?: string; history?: boolean }) {
   const clinic = useClinic();
+  const { t, language } = useLanguage();
   const [day, setDay] = useState<string | undefined>(initialDate && isClinicDay(initialDate) ? initialDate : undefined);
-  const [doctor, setDoctor] = useState("");
+  const [doctor, setDoctor] = useState(initialDoctor ?? "");
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const [status, setStatus] = useState(initialStatus && Object.hasOwn(appointmentStatuses, initialStatus) ? initialStatus : "");
-  const [view, setView] = useState<"list" | "calendar">("list");
+  const [view, setView] = useState<"list" | "calendar" | "available">("list");
   const [monthCursor, setMonthCursor] = useState(`${clinicDay().slice(0, 7)}-01`);
   const [message, setMessage] = useState<string>();
   const session = getAuthSession();
@@ -53,10 +56,10 @@ export function AgendaView({ editor, initialStatus, initialDate, history = false
     const dateValue = `${year}-${String(month).padStart(2, "0")}-${String(number).padStart(2, "0")}`;
     const counts = new Map<string, number>();
     data?.appointments.filter((entry) => (history ? historyStatuses.has(entry.status) : !historyStatuses.has(entry.status)) && entry.date === dateValue && (!status || entry.status === status) && (!doctor || entry.doctorId === doctor) && (!type || entry.type === type) && matchesSearch(query, patientName(data?.patients ?? [], entry.patientId), entry.reason ?? "")).forEach((entry) => {
-      const label = appointmentTypes[entry.type ?? "CONSULTATION"] ?? "Rendez-vous";
+      const label = t(appointmentTypes[entry.type ?? "CONSULTATION"] ?? "Rendez-vous");
       counts.set(label, (counts.get(label) ?? 0) + 1);
     });
-    const abbreviations: Record<string, string> = { Consultation: "Consult.", Opération: "Opér.", Suivi: "Suivi", Contrôle: "Contr.", Urgence: "Urg.", Téléconsultation: "Téléconsult." };
+    const abbreviations: Record<string, string> = { Consultation: t("Consult."), Opération: t("Opér."), Suivi: t("Suivi"), Contrôle: t("Contr."), Urgence: t("Urg."), Téléconsultation: t("Téléconsult.") };
     return [...counts.entries()].map(([label, count]) => ({ label, shortLabel: abbreviations[label] ?? label, count, urgent: label === "Urgence" }));
   };
   const shiftMonth = (offset: number) => {
@@ -76,10 +79,11 @@ export function AgendaView({ editor, initialStatus, initialDate, history = false
   return (
     <>
       <ModuleHeading title={history ? "Historique des rendez-vous" : "Agenda"} description={history ? "Rendez-vous terminés, annulés ou absences." : "Rendez-vous et suivi des arrivées."} action={history ? undefined : { href: `${href}?nouveau=1`, label: "Nouveau rendez-vous" }} />
+      {clinic?.error && <p className="form-error" role="alert">{t(clinic.error)}</p>}
       {data ? (
         <section className="panel module-panel" aria-label="Rendez-vous du jour sélectionné">
           <div className="module-toolbar agenda-toolbar">
-            {view === "list" && <div className="date-control">
+            {view !== "calendar" && <div className="date-control">
               <button type="button" className="round-button" aria-label="Jour précédent" onClick={() => setDay(shiftDay(date, -1))}><ChevronLeft size={18} /></button>
               <input type="date" aria-label="Filtrer par date" value={day ?? ""} onChange={(event) => {
                 const value = event.target.value;
@@ -93,20 +97,20 @@ export function AgendaView({ editor, initialStatus, initialDate, history = false
             <SearchField label="Rechercher un patient" value={query} onChange={setQuery} />
             <button type="button" className="secondary-button agenda-reset-button" onClick={() => { setDay(undefined); setDoctor(""); setQuery(""); setType(""); setStatus(""); setView("list"); }}><RotateCcw size={15} /> Réinitialiser</button>
             {view === "calendar" && <div className="view-toggle month-navigation" role="group" aria-label="Navigation du mois"><button type="button" aria-label="Mois précédent" onClick={() => shiftMonth(-1)}><ChevronLeft size={15} /></button><button type="button" aria-label="Mois suivant" onClick={() => shiftMonth(1)}><ChevronRight size={15} /></button></div>}
-            <div className="view-toggle" role="group" aria-label="Affichage de l’agenda"><button type="button" className={view === "list" ? "active" : ""} onClick={() => setView("list")}>Liste</button><button type="button" className={view === "calendar" ? "active" : ""} onClick={() => { setMonthCursor(`${date.slice(0, 7)}-01`); setView("calendar"); }}><CalendarDays size={15} /> Calendrier</button></div>
+            <div className="view-toggle" role="group" aria-label="Affichage de l’agenda"><button type="button" className={view === "list" ? "active" : ""} onClick={() => setView("list")}>Liste</button><button type="button" className={view === "calendar" ? "active" : ""} onClick={() => { setMonthCursor(`${date.slice(0, 7)}-01`); setView("calendar"); }}><CalendarDays size={15} /> Calendrier</button><button type="button" className={view === "available" ? "active" : ""} onClick={() => setView("available")}>Créneaux disponibles</button></div>
           </div>
           {message && <p className="form-notice" role="status">{message}</p>}
-          {view === "calendar" && <div className="calendar-month-nav-inline"><button type="button" className="round-button" aria-label="Mois précédent" onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{monthStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" })}</strong><button type="button" className="round-button" aria-label="Mois suivant" onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button></div>}
+          {view === "calendar" && <div className="calendar-month-nav-inline"><button type="button" className="round-button" aria-label={t("Mois précédent")} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{monthStart.toLocaleDateString(language === "en" ? "en-US" : "fr-FR", { month: "long", year: "numeric", timeZone: "UTC" })}</strong><button type="button" className="round-button" aria-label={t("Mois suivant")} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button></div>}
 
-          {view === "calendar" ? <section className="agenda-calendar" aria-label="Calendrier des rendez-vous"><div className="calendar-heading"><strong>{monthStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}</strong></div><div className="calendar-weekdays">{["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"].map((label) => <span key={label}>{label}</span>)}</div><div className="calendar-grid">{calendarDays.map((number, index) => number === null ? <span className="calendar-empty" key={`empty-${index}`} /> : (() => { const dayTypes = typesForDay(number); const dayValue = `${year}-${String(month).padStart(2, "0")}-${String(number).padStart(2, "0")}`; const hasUrgency = dayTypes.some((entry) => entry.urgent); return <button type="button" className={`calendar-day${day === dayValue ? " selected" : ""}${hasUrgency ? " calendar-day-urgent" : ""}`} key={number} onClick={() => { setDay(dayValue); setView("list"); }}><b>{number}</b><span className="calendar-type-summary">{dayTypes.map(({ label, shortLabel, count, urgent }) => <small className={urgent ? "calendar-type-urgent" : ""} key={label} title={`${count} ${label}`}>{urgent && <AlertTriangle size={11} aria-hidden="true" />}{count} {shortLabel}</small>)}</span></button>; })())}</div></section> : <PaginatedTable
+          {view === "available" ? <AvailableSlotsView data={data} doctor={doctor} initialDate={date} /> : view === "calendar" ? <section className="agenda-calendar" aria-label={t("Calendrier des rendez-vous")}><div className="calendar-heading"><strong>{monthStart.toLocaleDateString(language === "en" ? "en-US" : "fr-FR", { month: "long", year: "numeric" })}</strong></div><div className="calendar-weekdays">{["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"].map((label) => <span key={label}>{t(label)}</span>)}</div><div className="calendar-grid">{calendarDays.map((number, index) => number === null ? <span className="calendar-empty" key={`empty-${index}`} /> : (() => { const dayTypes = typesForDay(number); const dayValue = `${year}-${String(month).padStart(2, "0")}-${String(number).padStart(2, "0")}`; const hasUrgency = dayTypes.some((entry) => entry.urgent); return <button type="button" className={`calendar-day${day === dayValue ? " selected" : ""}${hasUrgency ? " calendar-day-urgent" : ""}`} key={number} onClick={() => { setDay(dayValue); setView("list"); }}><b>{number}</b><span className="calendar-type-summary">{dayTypes.map(({ label, shortLabel, count, urgent }) => <small className={urgent ? "calendar-type-urgent" : ""} key={label} title={`${count} ${label}`}>{urgent && <AlertTriangle size={11} aria-hidden="true" />}{count} {shortLabel}</small>)}</span></button>; })())}</div></section> : <PaginatedTable
             headers={["Date et horaire", "Patient", "Type de rendez-vous", (scopedDoctor || soleDoctorAdmin) ? "Salle" : "Médecin et salle", "Statut", "Actions"]}
             items={appointments}
             getKey={(appointment) => appointment.id}
             emptyLabel={day ? "Aucun rendez-vous pour cette date et ces filtres." : "Aucun rendez-vous ne correspond à ces filtres."}
             renderRow={(appointment) => <tr key={appointment.id} className={appointment.type === "URGENT" ? "appointment-row-urgent" : undefined}>
               <td className="cell-lines nowrap"><span>{formatDay(appointment.date)}</span><small>{appointment.startTime} – {appointment.endTime}</small></td>
-              <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${appointment.id}`} scroll={false}>{patientName(data.patients, appointment.patientId)}</Link>{appointment.type === "URGENT" && <span className="urgent-badge"><AlertTriangle size={13} aria-hidden="true" />Urgence</span>}{appointment.reason && <small>{appointment.reason}</small>}</th>
-              <td>{appointmentTypes[appointment.type ?? "CONSULTATION"] ?? "Rendez-vous"}</td>
+              <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${appointment.id}`} scroll={false}>{patientName(data.patients, appointment.patientId)}</Link>{appointment.type === "URGENT" && <span className="urgent-badge"><AlertTriangle size={13} aria-hidden="true" />{t("Urgence")}</span>}{appointment.reason && <small>{appointment.reason}</small>}</th>
+              <td>{t(appointmentTypes[appointment.type ?? "CONSULTATION"] ?? "Rendez-vous")}</td>
               <td className="cell-lines">{!(scopedDoctor || soleDoctorAdmin) && <span>{recordName(data.doctors, appointment.doctorId)}</span>}{appointment.roomId && <small>{recordName(data.rooms, appointment.roomId)}</small>}</td>
               <td><StatusMenu appointment={appointment} onChange={(value) => changeStatus(appointment, value)} /></td>
               <td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${appointment.id}`} scroll={false} title="Modifier" aria-label="Modifier le rendez-vous"><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label="Archiver le rendez-vous" onClick={() => setMessage("L’archivage des rendez-vous sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td>
@@ -116,13 +120,61 @@ export function AgendaView({ editor, initialStatus, initialDate, history = false
       ) : <LoadingPanel />}
 
       {data && editor && (editor === "nouveau" || selected
-        ? <AppointmentEditor key={editor} appointment={selected} data={data} date={date} />
+        ? <AppointmentEditor key={editor} appointment={selected} data={data} date={date} initialStartTime={initialStartTime} initialEndTime={initialEndTime} initialDoctor={initialDoctor} />
         : <EditorUnavailable closeHref={href} />)}
     </>
   );
 }
 
+function AvailableSlotsView({ data, doctor, initialDate }: { data: ClinicData; doctor: string; initialDate: string }) {
+  const { t } = useLanguage();
+  const clinic = useClinic();
+  const contexts = clinic?.contexts ?? [data];
+  const [days, setDays] = useState(14);
+  const [duration, setDuration] = useState("30");
+  const [selectedDoctor, setSelectedDoctor] = useState(doctor);
+  const [selectedOrganization, setSelectedOrganization] = useState("");
+  useEffect(() => setSelectedDoctor(doctor), [doctor]);
+  const start = 8 * 60;
+  const end = 18 * 60;
+  const activeStatuses = new Set(["PLANNED", "CONFIRMED", "ARRIVED", "IN_CONSULTATION"]);
+  const overlaps = (date: string, from: number, to: number, slot: { date: string; startTime: string; endTime: string }) => slot.date === date && from < toMinutes(slot.endTime) && toMinutes(slot.startTime) < to;
+  const availableContexts = contexts.filter((entry) => !selectedOrganization || entry.organization.id === selectedOrganization);
+  const availableDoctors = [...new Map(availableContexts.flatMap((entry) => entry.doctors).map((entry) => [entry.id, entry])).values()];
+  const slots: { date: string; start: string; end: string; doctorId: string; roomId: string; doctorName: string; roomName: string; organizationId: string; organizationName: string }[] = [];
+  for (const context of availableContexts) {
+    const doctors = selectedDoctor ? context.doctors.filter((entry) => entry.id === selectedDoctor) : context.doctors;
+    for (let offset = 0; offset < days; offset += 1) {
+    const date = shiftDay(initialDate, offset);
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    if (weekday === 0 || weekday === 6) continue;
+    for (const person of doctors) for (let from = start; from + Number(duration) <= end; from += Number(duration)) {
+      const to = from + Number(duration);
+      const appointments = context.appointments.filter((entry) => activeStatuses.has(entry.status) && entry.doctorId === person.id);
+      const operations = context.operations.filter((entry) => [entry.responsibleDoctorId, ...entry.teamIds].includes(person.id) && ["PLANNED", "CONFIRMED", "PREPARATION", "IN_PROGRESS"].includes(entry.status));
+      if (appointments.some((entry) => overlaps(date, from, to, entry)) || operations.some((entry) => overlaps(date, from, to, entry))) continue;
+      const room = context.rooms.find((roomEntry) => roomEntry.isActive !== false && !roomEntry.isOperatingRoom && !context.appointments.some((appointment) => activeStatuses.has(appointment.status) && appointment.roomId === roomEntry.id && overlaps(date, from, to, appointment)) && !context.operations.some((operation) => ["PLANNED", "CONFIRMED", "PREPARATION", "IN_PROGRESS"].includes(operation.status) && operation.roomId === roomEntry.id && overlaps(date, from, to, operation)));
+      if (room) slots.push({ date, start: minutesToTime(from), end: minutesToTime(to), doctorId: person.id, doctorName: person.name, roomId: room.id, roomName: room.name, organizationId: context.organization.id ?? "", organizationName: context.organization.name });
+    }
+    }
+  }
+  const grouped = [...new Map(slots.map((slot) => [slot.date, slots.filter((entry) => entry.date === slot.date)])).entries()];
+  return <section className="available-slots" aria-label={t("Créneaux disponibles")}>
+    <div className="available-slots-hero">
+      <div className="available-slots-hero-icon"><CalendarDays size={22} aria-hidden="true" /></div>
+      <div><span className="available-slots-kicker">{t("PLANIFICATION INTELLIGENTE")}</span><h2>{t("Réservez au meilleur moment")}</h2><p>{t("Une vue claire des disponibilités, calculées selon les rendez-vous, les opérations et les salles réellement libres.")}</p></div>
+      <div className="available-slots-total"><strong>{slots.length}</strong><span>{t("créneaux trouvés")}</span></div>
+    </div>
+    <div className="available-slots-toolbar"><div><strong>{t("Vos critères de recherche")}</strong><p className="form-note">{t("Les rendez-vous actifs et les opérations impliquant le médecin sont automatiquement exclus.")}</p></div><div className="available-slots-controls">{contexts.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Établissement")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Établissement du créneau")} value={selectedOrganization} onChange={setSelectedOrganization} options={[{ value: "", label: t("Tous les établissements"), translateLabel: false }, ...contexts.map((entry) => ({ value: entry.organization.id ?? "", label: entry.organization.name, translateLabel: false }))]} /></div>}{availableDoctors.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Médecin")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Médecin du créneau")} value={selectedDoctor} onChange={setSelectedDoctor} options={[{ value: "", label: t("Tous les médecins"), translateLabel: false }, ...availableDoctors.map((entry) => ({ value: entry.id, label: entry.name, translateLabel: false }))]} /></div>}<div className="available-filter"><span>{t("Durée")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Durée du créneau")} value={duration} onChange={setDuration} options={[{ value: "30", label: "30 min", translateLabel: false }, { value: "45", label: "45 min", translateLabel: false }, { value: "60", label: "1 h", translateLabel: false }, { value: "90", label: "1 h 30", translateLabel: false }]} /></div><div className="available-filter"><span>{t("Horizon")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Horizon de recherche")} value={String(days)} onChange={(value) => setDays(Number(value))} options={[{ value: "7", label: "7 jours", translateLabel: false }, { value: "14", label: "14 jours", translateLabel: false }, { value: "30", label: "30 jours", translateLabel: false }]} /></div></div></div>
+    {!grouped.length ? <EmptyState>{t("Aucun créneau disponible sur cet horizon.")}</EmptyState> : <div className="available-slots-days">{grouped.map(([date, daySlots]) => <section className="available-day" key={date}><div className="available-day-heading"><div className="available-day-date"><span>{formatDay(date, { weekday: "short" })}</span><strong>{formatDay(date, { day: "numeric", month: "long" })}</strong></div><span className="available-day-count">{daySlots.length} {t(daySlots.length > 1 ? "créneaux" : "créneau")}</span></div><div className="available-slot-grid">{daySlots.map((slot) => <article className="available-slot-card" key={`${slot.organizationId}-${slot.date}-${slot.start}-${slot.doctorId}`}><div className="available-slot-time"><Clock3 size={16} aria-hidden="true" /><strong>{slot.start}</strong><span>– {slot.end}</span></div><div className="available-slot-details">{availableDoctors.length > 1 && <span><UserRound size={14} aria-hidden="true" />{slot.doctorName}</span>}{contexts.length > 1 && <span><MapPin size={14} aria-hidden="true" />{slot.organizationName}</span>}<span><MapPin size={14} aria-hidden="true" />{slot.roomName}</span></div><Link className="available-slot-action" href={`${href}?nouveau=1&jour=${slot.date}&debut=${slot.start}&fin=${slot.end}&medecin=${slot.doctorId}&etablissement=${slot.organizationId}`} onClick={(event) => { if (slot.organizationId !== getAuthSession()?.user.organizationId) { event.preventDefault(); void switchAuthOrganization(apiBase, slot.organizationId); } }}>{t("Réserver")} <ArrowRight size={14} aria-hidden="true" /></Link></article>)}</div></section>)}</div>}
+  </section>;
+}
+
+function toMinutes(value: string) { const [hours, minutes] = value.split(":").map(Number); return hours * 60 + minutes; }
+function minutesToTime(value: number) { return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`; }
+
 function StatusMenu({ appointment, onChange }: { appointment: Appointment; onChange: (value: string) => void }) {
+  const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number; width: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -142,13 +194,14 @@ function StatusMenu({ appointment, onChange }: { appointment: Appointment; onCha
     return () => { window.removeEventListener("resize", updatePosition); window.removeEventListener("scroll", updatePosition, true); };
   }, [open, choices.length]);
   return <div className="status-menu">
-    <button ref={triggerRef} type="button" className={`status-menu-trigger status-${appointment.status.toLowerCase()}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{appointmentStatuses[appointment.status].label}<ChevronDown size={14} /></button>
-    {open && position && createPortal(<div className="status-menu-list status-menu-list-portal" role="listbox" aria-label="Choisir le statut" style={{ top: position.top, left: position.left, minWidth: position.width }}>{choices.map((value) => <button type="button" role="option" aria-selected={value === appointment.status} className={value === appointment.status ? "active" : ""} key={value} onClick={() => { onChange(value); setOpen(false); }}>{appointmentStatuses[value].label}</button>)}</div>, document.body)}
+    <button ref={triggerRef} type="button" className={`status-menu-trigger status-${appointment.status.toLowerCase()}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{t(appointmentStatuses[appointment.status].label)}<ChevronDown size={14} /></button>
+    {open && position && createPortal(<div className="status-menu-list status-menu-list-portal" role="listbox" aria-label={t("Choisir le statut")} style={{ top: position.top, left: position.left, minWidth: position.width }}>{choices.map((value) => <button type="button" role="option" aria-selected={value === appointment.status} className={value === appointment.status ? "active" : ""} key={value} onClick={() => { onChange(value); setOpen(false); }}>{t(appointmentStatuses[value].label)}</button>)}</div>, document.body)}
   </div>;
 }
 
-export function AppointmentEditor({ appointment, data, date, closeHref = href }: { appointment?: Appointment; data: ClinicData; date: string; closeHref?: string }) {
-  const slot = appointment ?? { date, startTime: "09:00", endTime: "09:30", roomId: "" };
+export function AppointmentEditor({ appointment, data, date, initialStartTime, initialEndTime, initialDoctor, closeHref = href, onClose }: { appointment?: Appointment; data: ClinicData; date: string; initialStartTime?: string; initialEndTime?: string; initialDoctor?: string; closeHref?: string; onClose?: () => void }) {
+  const { t } = useLanguage();
+  const slot = appointment ?? { date, startTime: initialStartTime || "09:00", endTime: initialEndTime || "09:30", roomId: "" };
   const choices = appointment ? appointmentStatusChoices(appointment.status) : [];
   const readOnly = Boolean(appointment && choices.length === 1);
   const slotLocked = Boolean(appointment && !canEditAppointmentSlot(appointment.status));
@@ -156,11 +209,11 @@ export function AppointmentEditor({ appointment, data, date, closeHref = href }:
   const participantsLocked = slotLocked || Boolean(linked);
   const session = getAuthSession();
   const isConnectedDoctor = Boolean(session?.user.roles.includes("DOCTOR") && !session.user.roles.includes("ADMIN") && !session.user.isPlatformAdmin && session.user.doctorId);
-  const selectedDoctorId = appointment?.doctorId ?? (isConnectedDoctor ? session!.user.doctorId! : data.doctors.length === 1 ? data.doctors[0].id : "");
+  const selectedDoctorId = appointment?.doctorId ?? initialDoctor ?? (isConnectedDoctor ? session!.user.doctorId! : data.doctors.length === 1 ? data.doctors[0].id : "");
   const doctorLocked = participantsLocked || isConnectedDoctor || data.doctors.length === 1;
 
   return (
-    <EditorDialog title={appointment ? "Rendez-vous" : "Nouveau rendez-vous"} closeHref={closeHref}>
+    <EditorDialog title={appointment ? "Rendez-vous" : "Nouveau rendez-vous"} closeHref={closeHref} onClose={onClose}>
       <EditorForm closeHref={closeHref} onSave={readOnly ? undefined : (current, fields) => saveAppointment(current, appointment?.id, {
         ...readSchedule(fields),
         patientId: participantsLocked ? appointment?.patientId ?? "" : readField(fields, "patientId"),
@@ -171,7 +224,7 @@ export function AppointmentEditor({ appointment, data, date, closeHref = href }:
           <PatientField patients={data.patients} value={appointment?.patientId} locked={participantsLocked} />
           {doctorLocked ? <Field label={isConnectedDoctor ? "Médecin connecté" : "Médecin"}><input readOnly value={recordName(data.doctors, selectedDoctorId)} /><input type="hidden" name="doctorId" value={selectedDoctorId} /></Field> : <DoctorField doctors={data.doctors} value={selectedDoctorId} />}
           <ScheduleFields slot={slot} rooms={data.rooms.filter((room) => room.isActive !== false)} />
-          <Field label="Type de rendez-vous"><select name="type" defaultValue={appointment?.type ?? "CONSULTATION"}>{Object.entries(appointmentTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+          <Field label="Type de rendez-vous"><select name="type" defaultValue={appointment?.type ?? "CONSULTATION"}>{Object.entries(appointmentTypes).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}</select></Field>
           <Field label="Motif" wide><input name="reason" defaultValue={appointment?.reason} maxLength={160} /></Field>
         </fieldset>
         {appointment && (
@@ -179,7 +232,7 @@ export function AppointmentEditor({ appointment, data, date, closeHref = href }:
             {readOnly ? <StatusPill {...appointmentStatuses[appointment.status]} /> : (
               <Field label="Statut">
                 <select className="status-select" name="status" defaultValue={appointment.status}>
-                  {choices.map((status) => <option key={status} value={status}>{appointmentStatuses[status].label}</option>)}
+                  {choices.map((status) => <option key={status} value={status}>{t(appointmentStatuses[status].label)}</option>)}
                 </select>
               </Field>
             )}
