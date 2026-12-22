@@ -5,18 +5,21 @@ import { hashPassword } from "../auth/passwords";
 import { lockSchedule } from "../clinic/schedule";
 import { replaceOrganizationCountries, requireOrganizationCountryIds } from "../prisma/organization-countries";
 import { PrismaService } from "../prisma/prisma.service";
+import { readPlatformOverview } from "./platform-overview";
+import { decryptField } from "../security/field-encryption";
+import { PatientArchiveService } from "../clinic/patient-archive.service";
 
 type StaffInput = { organizationId: string; email: string; displayName: string; password: string; specialty?: string; department?: string };
 type UserRole = OrganizationMemberRole | "PLATFORM_ADMIN";
 type RoleAssignment = { role?: UserRole; roles?: UserRole[] };
 type UserInput = Omit<StaffInput, "organizationId"> & { organizationId?: string; patientId?: string } & RoleAssignment;
 type UserScope = { isPlatformAdmin: boolean; organizationId?: string; role?: UserRole };
-type ParameterCategoryInput = { code: string; label: string; description?: string };
-type ParameterInput = ParameterCategoryInput & { category: string };
+type ParameterCategoryInput = { code: string; label: string; labelEn?: string; description?: string };
+type ParameterInput = ParameterCategoryInput & { category: string; labelEn?: string };
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly patientArchive: PatientArchiveService) {}
 
   async addDoctor(input: StaffInput) {
     return this.addUser({ ...input, role: "DOCTOR" });
@@ -151,7 +154,7 @@ export class AdminService {
         } else if (!patientMembership || input.patientId === null) {
           await tx.patientOrganization.updateMany({ where: { organizationId, portalUserId: id }, data: { portalUserId: null } });
         } else if (roles.includes("PATIENT")) {
-          const linked = await tx.patientOrganization.findFirst({ where: { organizationId, portalUserId: id, patient: { isArchived: false } } });
+          const linked = await tx.patientOrganization.findFirst({ where: { organizationId, portalUserId: id, isArchived: false } as any });
           if (!linked) throw new BadRequestException("Sélectionnez une fiche patient active pour attribuer le rôle Patient.");
         }
       } else if (input.patientId) {
@@ -203,7 +206,7 @@ export class AdminService {
       throw new BadRequestException("Le libellé de catégorie doit contenir de 2 à 160 caractères.");
     }
     try {
-      return await this.prisma.parameterCategory.create({ data: { code, label, description: input.description?.trim() || null } });
+      return await this.prisma.parameterCategory.create({ data: { code, label, labelEn: input.labelEn?.trim() || null, description: input.description?.trim() || null } });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         throw new ConflictException("Ce code de catégorie est déjà utilisé.");
@@ -234,26 +237,35 @@ export class AdminService {
     const rows = await this.prisma.organizationMember.findMany({ where: organizationId ? { organizationId } : undefined, include: { organization: true, user: { include: { doctorProfile: true, nurseProfile: true } } } });
     const members = rows.map((row) => ({ id: row.user.id, name: row.user.displayName, email: row.user.email, role: row.role, organizationId: row.organizationId, organizationName: row.organization.name, professionalId: (row.role === "NURSE" ? row.user.nurseProfile?.id : row.user.doctorProfile?.id) ?? null, specialty: row.user.doctorProfile?.specialty ?? null, department: row.user.nurseProfile?.department ?? null, active: row.active }));
     if (organizationId) return members;
-    const platformAdmins = await this.prisma.user.findMany({ where: { isPlatformAdmin: true }, orderBy: { displayName: "asc" } });
-    return [...platformAdmins.map((user) => ({ id: user.id, name: user.displayName, email: user.email, role: "PLATFORM_ADMIN", organizationId: null, organizationName: "Administration plateforme", professionalId: null, specialty: null, department: null, active: true })), ...members];
+    // Keep accounts with no remaining membership visible to the platform admin.
+    const standalone = await this.prisma.user.findMany({
+      where: { OR: [{ isPlatformAdmin: true }, { organizationLinks: { none: {} } }] },
+      select: { id: true, displayName: true, email: true, isPlatformAdmin: true }, orderBy: { displayName: "asc" },
+    });
+    return [...standalone.map(user => ({
+      id: user.id, name: user.displayName, email: user.email,
+      role: user.isPlatformAdmin ? "PLATFORM_ADMIN" : "", organizationId: null,
+      organizationName: user.isPlatformAdmin ? "Administration plateforme" : "",
+      professionalId: null, specialty: null, department: null, active: user.isPlatformAdmin,
+    })), ...members];
   }
 
   async getPatientLinks(organizationId: string, userId?: string) {
     const links = await this.prisma.patientOrganization.findMany({
       where: {
         organizationId,
-        OR: [{ portalUserId: null, patient: { isArchived: false } }, ...(userId ? [{ portalUserId: userId }] : [])],
+        OR: [{ portalUserId: null, isArchived: false }, ...(userId ? [{ portalUserId: userId }] : [])],
       },
       select: { portalUserId: true, patient: { select: { id: true, firstName: true, lastName: true, cin: true, passportCode: true, isArchived: true } } },
       orderBy: [{ patient: { lastName: "asc" } }, { patient: { firstName: "asc" } }],
     });
-    return links.map(({ patient, portalUserId }) => ({ ...patient, linked: Boolean(portalUserId) }));
+    return links.map(({ patient, portalUserId }) => ({ ...patient, cin: decryptField(patient.cin) ?? null, passportCode: decryptField(patient.passportCode) ?? null, linked: Boolean(portalUserId) }));
   }
 
   private async linkPatient(tx: Prisma.TransactionClient, organizationId: string, userId: string, patientId: string) {
     await tx.patientOrganization.updateMany({ where: { organizationId, portalUserId: userId, patientId: { not: patientId } }, data: { portalUserId: null } });
     const result = await tx.patientOrganization.updateMany({
-      where: { organizationId, patientId, patient: { isArchived: false }, OR: [{ portalUserId: null }, { portalUserId: userId }] },
+      where: { organizationId, patientId, isArchived: false, OR: [{ portalUserId: null }, { portalUserId: userId }] } as any,
       data: { portalUserId: userId },
     });
     if (result.count !== 1) throw new ConflictException("Cette fiche est archivée, introuvable ou déjà liée à un autre compte.");
@@ -261,6 +273,25 @@ export class AdminService {
 
   async getOrganizations(organizationId?: string) {
     return this.prisma.organization.findMany({ where: organizationId ? { id: organizationId } : undefined, orderBy: { name: "asc" }, include: { rooms: { orderBy: { code: "asc" } }, countries: { include: { country: true }, orderBy: { country: { name: "asc" } } }, _count: { select: { members: true, rooms: true, patientLinks: true } } } });
+  }
+
+  getPlatformOverview(days: number, start?: string, end?: string) {
+    return readPlatformOverview(this.prisma, days, start, end);
+  }
+
+  async getDepartments(organizationId?: string) {
+    const rows = await (this.prisma as any).department.findMany({ where: organizationId ? { OR: [{ organizationId }, { organizationLinks: { some: { organizationId } } }] } : undefined, include: { organization: { select: { id: true, name: true } }, organizationLinks: { include: { organization: { select: { id: true, name: true } } } } }, orderBy: { name: "asc" } });
+    return rows.map((row: any) => ({ ...row, organizationLinks: row.organizationLinks?.length ? row.organizationLinks : [{ organization: row.organization }] }));
+  }
+
+  async createDepartment(name: string, organizationIds: string[], scopeOrganizationId?: string, labelEn?: string) {
+    const ids = [...new Set(organizationIds)].filter(Boolean);
+    if (!name.trim() || !ids.length) throw new BadRequestException("Le nom et au moins une organisation sont obligatoires.");
+    if (scopeOrganizationId && ids.some((id) => id !== scopeOrganizationId)) throw new ForbiddenException("Un administrateur d’organisation ne peut rattacher ce département qu’à son organisation.");
+    const existing = await (this.prisma as any).department.findFirst({ where: { name: { equals: name.trim(), mode: "insensitive" }, organizationLinks: { some: { organizationId: ids[0] } } } });
+    const department = existing ?? await (this.prisma as any).department.create({ data: { name: name.trim(), labelEn: labelEn?.trim() || name.trim(), organizationId: ids[0] } });
+    await (this.prisma as any).departmentOrganization.createMany({ data: ids.map((organizationId) => ({ departmentId: department.id, organizationId })), skipDuplicates: true });
+    return this.getDepartments(scopeOrganizationId);
   }
 
   async getCountries() {
@@ -285,10 +316,33 @@ export class AdminService {
     return { id, isActive };
   }
 
-  async setOrganizationState(id: string, isActive: boolean) {
-    const { count } = await this.prisma.organization.updateMany({ where: { id }, data: { isActive } });
-    if (!count) throw new NotFoundException("Établissement introuvable.");
-    return { id, isActive };
+  async setOrganizationState(id: string, isActive: boolean, restoreMode: "ALL" | "RECENT" = "ALL") {
+    const organization = await this.prisma.organization.findUnique({ where: { id }, include: { members: { select: { userId: true, role: true, active: true } } } });
+    if (!organization) throw new NotFoundException("Établissement introuvable.");
+    if (!isActive) {
+      const memberships = organization.members.filter(member => member.active);
+      await (this.prisma as any).organizationArchive.create({ data: { organizationId: id, memberships } });
+      const patients = await this.prisma.patientOrganization.findMany({ where: { organizationId: id, isArchived: false }, select: { patientId: true } });
+      for (const patient of patients) await this.patientArchive.archivePatient(patient.patientId, id, "MANUAL");
+      await this.prisma.$transaction(async tx => {
+        await tx.organizationMember.updateMany({ where: { organizationId: id, active: true }, data: { active: false } });
+        await tx.organization.update({ where: { id }, data: { isActive: false } });
+      });
+      return { id, isActive: false, archivedPatients: patients.length };
+    }
+    const snapshot = await (this.prisma as any).organizationArchive.findFirst({ where: { organizationId: id, restoredAt: null }, orderBy: { archivedAt: "desc" } });
+    await this.prisma.$transaction(async tx => {
+      await tx.organization.update({ where: { id }, data: { isActive: true } });
+      if (snapshot) {
+        const memberships = snapshot.memberships as Array<{ userId: string; role: string; active: boolean }>;
+        for (const membership of memberships) {
+          await tx.organizationMember.updateMany({ where: { organizationId: id, userId: membership.userId, role: membership.role as any }, data: { active: membership.active } });
+        }
+        await (tx as any).organizationArchive.update({ where: { id: snapshot.id }, data: { restoredAt: new Date() } });
+      }
+    });
+    const restored = await this.patientArchive.restoreOrganizationPatients(id, restoreMode);
+    return { id, isActive: true, restoreMode, restoredPatients: restored.restored };
   }
 
   async getRolePermissions() {
@@ -314,11 +368,34 @@ export class AdminService {
     return this.getRolePermissions();
   }
 
-  private async parameterData({ category, code, label, description }: ParameterInput) {
+  async setOrganizationRolePermissions(organizationId: string, role: string, codes: string[]) {
+    const db = this.prisma as any;
+    const base = await db.organizationRole.findFirst({ where: { organizationId, code: role, isDefault: true } });
+    if (!base) throw new NotFoundException("Rôle par défaut introuvable.");
+    const custom = await db.organizationRole.create({ data: { organizationId, code: `${role}_CUSTOM_${randomUUID().slice(0, 8)}`, label: `${base.label} (personnalisé)`, isDefault: false, sortOrder: base.sortOrder } });
+    const basePermissions = await db.rolePermission.findMany({ where: { organizationRoleId: base.id }, include: { permission: true } });
+    const requestedCodes = new Set(codes);
+    const permissions = await db.permission.findMany({ where: { code: { in: [...new Set([...basePermissions.map((row: any) => row.permission.code), ...codes])] }, isActive: true } });
+    const selectedPermissions = permissions.filter((permission: { code: string }) => requestedCodes.has(permission.code));
+    await db.$transaction(selectedPermissions.map((permission: { id: string }) => db.rolePermission.create({ data: { organizationRoleId: custom.id, permissionId: permission.id } })));
+    await db.organizationMember.updateMany({ where: { organizationId, role, active: true }, data: { roleId: custom.id } });
+    return { role: custom, permissions: codes };
+  }
+
+  async createOrganizationRole(organizationId: string, input: { code: string; label: string; permissions?: string[] }) {
+    const db = this.prisma as any;
+    const code = input.code.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+    if (!code || !input.label?.trim()) throw new BadRequestException("Le code et le nom du rôle sont obligatoires.");
+    const permissions = await db.permission.findMany({ where: { code: { in: input.permissions ?? [] }, isActive: true } });
+    const role = await db.organizationRole.create({ data: { organizationId, code, label: input.label.trim(), isDefault: false, permissionLinks: { create: permissions.map((permission: { id: string }) => ({ permissionId: permission.id })) } }, include: { permissionLinks: { include: { permission: true } } } });
+    return role;
+  }
+
+  private async parameterData({ category, code, label, labelEn, description }: ParameterInput) {
     const categoryCode = category.trim().toUpperCase();
     const definition = await this.prisma.parameterCategory.findUnique({ where: { code: categoryCode }, select: { code: true } });
     if (!definition) throw new BadRequestException("Sélectionnez une catégorie de référentiel existante.");
-    return { category: definition.code, code: code.trim().toUpperCase(), label: label.trim(), description: description?.trim() || null };
+    return { category: definition.code, code: code.trim().toUpperCase(), label: label.trim(), labelEn: labelEn?.trim() || null, description: description?.trim() || null };
   }
 
   private async getUserMembership(tx: Prisma.TransactionClient, userId: string, scope: UserScope) {

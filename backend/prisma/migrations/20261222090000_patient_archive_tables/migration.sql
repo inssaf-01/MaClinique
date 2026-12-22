@@ -1,0 +1,15 @@
+CREATE TYPE "PatientArchiveReason" AS ENUM ('INACTIVITY','BLACKLIST','DECEASED','MANUAL');
+CREATE TABLE "PatientArchive" ("id" UUID NOT NULL, "patientId" UUID NOT NULL, "organizationId" UUID NOT NULL, "reason" "PatientArchiveReason" NOT NULL, "archivedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "lastAppointmentAt" TIMESTAMP(3), "archivedByUserId" UUID, "patientSnapshot" JSONB NOT NULL, CONSTRAINT "PatientArchive_pkey" PRIMARY KEY ("id"));
+CREATE TABLE "AppointmentArchive" ("id" UUID NOT NULL, "archiveId" UUID NOT NULL, "sourceId" UUID NOT NULL, "snapshot" JSONB NOT NULL, CONSTRAINT "AppointmentArchive_pkey" PRIMARY KEY ("id"));
+CREATE TABLE "ConsultationArchive" ("id" UUID NOT NULL, "archiveId" UUID NOT NULL, "sourceId" UUID NOT NULL, "snapshot" JSONB NOT NULL, CONSTRAINT "ConsultationArchive_pkey" PRIMARY KEY ("id"));
+CREATE TABLE "OperationArchive" ("id" UUID NOT NULL, "archiveId" UUID NOT NULL, "sourceId" UUID NOT NULL, "snapshot" JSONB NOT NULL, CONSTRAINT "OperationArchive_pkey" PRIMARY KEY ("id"));
+CREATE UNIQUE INDEX "AppointmentArchive_archiveId_sourceId_key" ON "AppointmentArchive"("archiveId","sourceId"); CREATE UNIQUE INDEX "ConsultationArchive_archiveId_sourceId_key" ON "ConsultationArchive"("archiveId","sourceId"); CREATE UNIQUE INDEX "OperationArchive_archiveId_sourceId_key" ON "OperationArchive"("archiveId","sourceId");
+CREATE INDEX "PatientArchive_organizationId_archivedAt_idx" ON "PatientArchive"("organizationId","archivedAt"); CREATE INDEX "PatientArchive_patientId_organizationId_idx" ON "PatientArchive"("patientId","organizationId");
+ALTER TABLE "PatientArchive" ADD CONSTRAINT "PatientArchive_patientId_fkey" FOREIGN KEY ("patientId") REFERENCES "Patient"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "AppointmentArchive" ADD CONSTRAINT "AppointmentArchive_archiveId_fkey" FOREIGN KEY ("archiveId") REFERENCES "PatientArchive"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "ConsultationArchive" ADD CONSTRAINT "ConsultationArchive_archiveId_fkey" FOREIGN KEY ("archiveId") REFERENCES "PatientArchive"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "OperationArchive" ADD CONSTRAINT "OperationArchive_archiveId_fkey" FOREIGN KEY ("archiveId") REFERENCES "PatientArchive"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+CREATE TABLE "PatientArchiveData" ("id" UUID NOT NULL, "archiveId" UUID NOT NULL, "entityType" TEXT NOT NULL, "sourceId" UUID NOT NULL, "snapshot" JSONB NOT NULL, CONSTRAINT "PatientArchiveData_pkey" PRIMARY KEY ("id"));
+CREATE UNIQUE INDEX "PatientArchiveData_archiveId_entityType_sourceId_key" ON "PatientArchiveData"("archiveId","entityType","sourceId");
+CREATE INDEX "PatientArchiveData_archiveId_entityType_idx" ON "PatientArchiveData"("archiveId","entityType");
+ALTER TABLE "PatientArchiveData" ADD CONSTRAINT "PatientArchiveData_archiveId_fkey" FOREIGN KEY ("archiveId") REFERENCES "PatientArchive"("id") ON DELETE CASCADE ON UPDATE CASCADE;

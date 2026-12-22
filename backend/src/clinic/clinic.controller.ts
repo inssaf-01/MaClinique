@@ -4,11 +4,12 @@ import { AuthGuard } from "../auth/auth.guard";
 import type { AuthUser } from "../auth/auth.types";
 import { permissions } from "../auth/permissions";
 import { ClinicService } from "./clinic.service";
+import { PatientArchiveService } from "./patient-archive.service";
 
 @Controller("clinic")
 @UseGuards(AuthGuard)
 export class ClinicController {
-  constructor(private readonly clinicService: ClinicService) {}
+  constructor(private readonly clinicService: ClinicService, private readonly patientArchive: PatientArchiveService) {}
 
   /** Read-only context used by the web client after authentication is added. */
   @Get("context/:organizationId")
@@ -34,10 +35,11 @@ export class ClinicController {
   }
 
   @Patch("patients/:patientId/archive")
-  archivePatient(@Param("patientId", new ParseUUIDPipe()) patientId: string, @Body() payload: { archived?: boolean }, @Req() request: Request & { user?: AuthUser }) {
+  archivePatient(@Param("patientId", new ParseUUIDPipe()) patientId: string, @Body() payload: { archived?: boolean; reason?: "BLACKLIST" | "DECEASED" | "MANUAL" }, @Req() request: Request & { user?: AuthUser }) {
     if (!request.user?.isPlatformAdmin && !request.user?.permissions.includes(permissions.PATIENTS_WRITE)) return this.clinicService.forbidden();
     if (!request.user?.organizationId) return this.clinicService.forbidden();
-    return this.clinicService.archivePatient(request.user.organizationId, patientId, payload?.archived !== false);
+    if (payload?.archived === false) return this.clinicService.archivePatient(request.user.organizationId, patientId, false);
+    return this.patientArchive.archivePatient(patientId, request.user.organizationId, payload?.reason ?? "MANUAL");
   }
 
   @Get("patients/:patientId/archive-summary")
@@ -45,6 +47,12 @@ export class ClinicController {
     if (!request.user?.isPlatformAdmin && !request.user?.permissions.some((permission) => permission.endsWith(":read") || permission.endsWith(":write"))) return this.clinicService.forbidden();
     if (!request.user?.organizationId) return this.clinicService.forbidden();
     return this.clinicService.archiveSummary(request.user.organizationId, patientId);
+  }
+
+  @Patch("patients/archives/restore")
+  restorePatients(@Body() payload: { patientIds?: string[] }, @Req() request: Request & { user?: AuthUser }) {
+    if (!request.user?.organizationId || (!request.user.isPlatformAdmin && !request.user.permissions.includes(permissions.PATIENTS_WRITE))) return this.clinicService.forbidden();
+    return this.patientArchive.restorePatients(payload.patientIds ?? [], request.user.organizationId);
   }
 
   private requireReadAccess(user?: AuthUser) {

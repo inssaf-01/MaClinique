@@ -71,7 +71,7 @@ export async function switchAuthOrganization(apiBase: string, organizationId: st
   return organizationSwitchInFlight;
 }
 
-/** Fetch authenticated API data and transparently rotate the DB-backed refresh cookie after a 401. */
+/** Fetch authenticated API data and refresh the session after an expired or newly-upgraded authorization token. */
 export async function authenticatedFetch(apiBase: string, path: string, init: RequestInit = {}) {
   const base = apiBase.replace(/\/$/, "");
   const session = getAuthSession();
@@ -80,7 +80,7 @@ export async function authenticatedFetch(apiBase: string, path: string, init: Re
   const request = () => fetch(`${base}${path}`, { ...init, headers, credentials: "include" });
   let response: Response;
   try { response = await request(); } catch (error) { throw error; }
-  if (response.status !== 401 || (path.startsWith("/auth/") && path !== "/auth/profile")) return response;
+  if (![401, 403].includes(response.status) || (path.startsWith("/auth/") && path !== "/auth/profile")) return response;
   const renewed = await refreshAuthSession(base);
   if (!renewed) { redirectToLogin(); return response; }
   if (session && (renewed.user.id !== session.user.id || renewed.user.organizationId !== session.user.organizationId)) return response;

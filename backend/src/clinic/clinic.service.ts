@@ -1,12 +1,39 @@
-import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { isUUID } from "class-validator";
+import { permissions } from "../auth/permissions";
 import { PrismaService } from "../prisma/prisma.service";
+import { decryptField, encryptField, hashField } from "../security/field-encryption";
 import { replaceOrganizationCountries } from "../prisma/organization-countries";
 import type { AuthUser } from "../auth/auth.types";
 import { activeAppointments, activeOperations, assertPortalAppointmentAvailable, clinicDateTime, lockSchedule, slotFields } from "./schedule";
 
+function canAccessDocuments(user: AuthUser | undefined, organizationId: string, write = false) {
+  if (!user || user.isPlatformAdmin || user.organizationId !== organizationId) return false;
+  if (user.roles.includes("DOCTOR") && !user.roles.includes("ADMIN") && !user.doctorId) return false;
+  return user.permissions.includes(permissions.CONSULTATIONS_WRITE)
+    || (!write && user.permissions.includes(permissions.CONSULTATIONS_READ));
+}
+
+function parseDocument(value: unknown) {
+  const { id, consultationId, title, type } = (value ?? {}) as Record<string, unknown>;
+  if (typeof id !== "string" || !isUUID(id) || typeof consultationId !== "string" || !isUUID(consultationId)
+    || typeof title !== "string" || !title.trim() || title.trim().startsWith("enc:v1:")
+    || typeof type !== "string" || !["PRESCRIPTION", "RESULT", "REPORT", "OTHER"].includes(type)) {
+    throw new BadRequestException("Référence de document invalide.");
+  }
+  return { id, consultationId, title: title.trim(), type };
+}
+
 @Injectable()
 export class ClinicService {
   constructor(private readonly prisma: PrismaService) {}
+
+  // The web client uses the context for the dashboard and the current agenda.
+  // Keeping the complete medical history in this response makes the browser
+  // and API response grow linearly with the lifetime of an organization.
+  private static readonly CONTEXT_APPOINTMENT_DAYS = 45;
+  private static readonly CONTEXT_TODAY_CONSULTATION_LIMIT = 400;
+  private static readonly CONTEXT_YESTERDAY_CONSULTATION_LIMIT = 100;
 
   async getContextsForUser(user: AuthUser) {
     const links = await this.prisma.organizationMember.findMany({
@@ -19,11 +46,21 @@ export class ClinicService {
     return Promise.all(allowed.map((link) => this.getContext(link.organizationId, {
       ...user,
       organizationId: link.organizationId,
+      // The session's permissions apply only to the selected organization.
+      permissions: link.organizationId === user.organizationId ? user.permissions : [],
       roles: links.filter((candidate) => candidate.organizationId === link.organizationId).map((candidate) => candidate.role),
     })));
   }
 
   async getContext(organizationId: string, user?: AuthUser) {
+    const now = new Date();
+    const appointmentFrom = new Date(now);
+    appointmentFrom.setDate(appointmentFrom.getDate() - ClinicService.CONTEXT_APPOINTMENT_DAYS);
+    const appointmentTo = new Date(now);
+    appointmentTo.setDate(appointmentTo.getDate() + ClinicService.CONTEXT_APPOINTMENT_DAYS);
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const yesterdayStart = new Date(todayStart);
+    yesterdayStart.setDate(yesterdayStart.getDate() - 1);
     const organization = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       select: {
@@ -33,14 +70,34 @@ export class ClinicService {
         members: { where: { active: true }, include: { user: true, }, },
         patientLinks: { include: { patient: true } },
         medicalRecords: true,
-        appointments: { orderBy: { startsAt: "asc" } },
-        consultations: { include: { prescriptions: { include: { items: { include: { medication: true } } } } }, orderBy: { createdAt: "desc" } },
+        // Historical records are loaded on demand by the patient dossier.
+        // The initial context only needs the current agenda window.
+        appointments: {
+          where: {
+            OR: [
+              { startsAt: { gte: todayStart, lte: appointmentTo } },
+              { startsAt: { gte: appointmentFrom, lt: todayStart }, status: { notIn: ["COMPLETED", "CANCELLED", "NO_SHOW"] } },
+            ],
+          },
+          include: { typeParameter: true }, orderBy: { startsAt: "asc" },
+        },
+        consultations: false,
         operations: { include: { team: true }, orderBy: { scheduledStart: "asc" } },
         inventoryItems: { orderBy: { name: "asc" } },
       },
     });
 
     if (!organization) throw new NotFoundException("Établissement introuvable.");
+
+    // The initial screen prioritizes the working queue: 400 consultations from
+    // today and 100 from yesterday. Older history is intentionally fetched by
+    // the dossier search instead of being shipped with every page load.
+    const consultationInclude = { prescriptions: { include: { items: { include: { medication: true } } } } } as const;
+    const [todayConsultations, yesterdayConsultations] = await Promise.all([
+      this.prisma.consultation.findMany({ where: { organizationId, createdAt: { gte: todayStart } }, include: consultationInclude, orderBy: { createdAt: "desc" }, take: ClinicService.CONTEXT_TODAY_CONSULTATION_LIMIT }),
+      this.prisma.consultation.findMany({ where: { organizationId, createdAt: { gte: yesterdayStart, lt: todayStart } }, include: consultationInclude, orderBy: { createdAt: "desc" }, take: ClinicService.CONTEXT_YESTERDAY_CONSULTATION_LIMIT }),
+    ]);
+    const initialConsultations = [...todayConsultations, ...yesterdayConsultations];
 
     const doctorLinks = organization.members.filter((member) => member.role === "DOCTOR");
     const nurseLinks = organization.members.filter((member) => member.role === "NURSE");
@@ -54,10 +111,10 @@ export class ClinicService {
 
     // Un médecin simple ne voit que son périmètre. Un administrateur
     // d'établissement qui possède aussi le rôle médecin conserve la vue globale.
-    const archivedPatientIds = new Set(organization.patientLinks.filter(({ patient }) => patient.isArchived).map(({ patient }) => patient.id));
+    const archivedPatientIds = new Set(organization.patientLinks.filter((link) => (link as any).isArchived).map(({ patient }) => patient.id));
     const activeRecords = organization.medicalRecords.filter((record) => !archivedPatientIds.has(record.patientId));
     const activeAppointments = organization.appointments.filter((entry) => !archivedPatientIds.has(entry.patientId));
-    const activeConsultations = organization.consultations.filter((entry) => !archivedPatientIds.has(entry.patientId));
+    const activeConsultations = initialConsultations.filter((entry) => !archivedPatientIds.has(entry.patientId));
     const activeOperations = organization.operations.filter((entry) => !archivedPatientIds.has(entry.patientId));
     const scopedDoctorId = user?.doctorId && !user.isPlatformAdmin && !user.roles.includes("ADMIN") ? user.doctorId : null;
     const teamOperationIds = scopedDoctorId ? new Set(organization.operations.filter((entry) => entry.team.some((member) => member.doctorId === scopedDoctorId)).map((entry) => entry.id)) : new Set<string>();
@@ -65,18 +122,24 @@ export class ClinicService {
     const doctorPatientIds = scopedDoctorId ? new Set([
       ...organization.medicalRecords.filter((record) => record.doctorId === scopedDoctorId).map((record) => record.patientId),
       ...organization.appointments.filter((entry) => entry.doctorId === scopedDoctorId).map((entry) => entry.patientId),
-      ...organization.consultations.filter((entry) => entry.doctorId === scopedDoctorId).map((entry) => entry.patientId),
+      ...initialConsultations.filter((entry) => entry.doctorId === scopedDoctorId).map((entry) => entry.patientId),
       ...organization.operations.filter((entry) => entry.responsibleDoctorId === scopedDoctorId || teamOperationIds.has(entry.id)).map((entry) => entry.patientId),
     ]) : null;
     const visibleRecords = scopedDoctorId ? activeRecords.filter((record) => record.doctorId === scopedDoctorId) : activeRecords;
     const visibleAppointments = scopedDoctorId ? activeAppointments.filter((entry) => entry.doctorId === scopedDoctorId || teamAppointmentIds.has(entry.id)) : activeAppointments;
     const visibleConsultations = scopedDoctorId ? activeConsultations.filter((entry) => entry.doctorId === scopedDoctorId) : activeConsultations;
+    const documents = canAccessDocuments(user, organizationId) && visibleConsultations.length
+      ? await this.prisma.documentReference.findMany({
+          where: { consultationId: { in: visibleConsultations.map(({ id }) => id) } },
+          orderBy: { createdAt: "asc" },
+        })
+      : [];
     const visibleOperations = scopedDoctorId ? activeOperations.filter((entry) => entry.responsibleDoctorId === scopedDoctorId || teamOperationIds.has(entry.id)) : activeOperations;
     const visiblePatientIds = new Set([...visibleRecords.map((entry) => entry.patientId), ...visibleAppointments.map((entry) => entry.patientId), ...visibleConsultations.map((entry) => entry.patientId), ...visibleOperations.map((entry) => entry.patientId)]);
-    const activePatientLinks = organization.patientLinks.filter(({ patient }) => !patient.isArchived);
+    const activePatientLinks = organization.patientLinks.filter((link) => !(link as any).isArchived);
     const visiblePatientLinks = scopedDoctorId ? activePatientLinks.filter(({ patient }) => visiblePatientIds.has(patient.id)) : activePatientLinks;
-    const archivedPatientLinks = organization.patientLinks.filter(({ patient }) => patient.isArchived && (!scopedDoctorId || doctorPatientIds?.has(patient.id)));
-    const mapPatient = ({ patient }: { patient: any }) => ({ id: patient.id, firstName: patient.firstName, lastName: patient.lastName, dateOfBirth: patient.dateOfBirth?.toISOString().slice(0, 10) ?? "", phone: patient.phone ?? "", cin: patient.cin ?? "", passportCode: patient.passportCode ?? "", isArchived: Boolean(patient.isArchived) });
+    const archivedPatientLinks = organization.patientLinks.filter((link) => (link as any).isArchived && (!scopedDoctorId || doctorPatientIds?.has(link.patient.id)));
+    const mapPatient = ({ patient, isArchived }: { patient: any; isArchived: boolean }) => ({ id: patient.id, firstName: patient.firstName, lastName: patient.lastName, dateOfBirth: patient.dateOfBirth?.toISOString().slice(0, 10) ?? "", phone: patient.phone ?? "", cin: decryptField(patient.cin) ?? "", passportCode: decryptField(patient.passportCode) ?? "", isArchived });
     // Un médecin reste limité à ses propres dossiers et opérations, mais doit
     // pouvoir identifier ses collègues pour composer l'équipe opératoire.
     const visibleDoctorUsers = doctorUsers;
@@ -87,18 +150,20 @@ export class ClinicService {
       doctors: visibleDoctorUsers.map((doctor) => ({ id: doctor.id, name: doctor.user.displayName, specialty: doctor.specialty })),
       nurses: nurseUsers.map((nurse) => ({ id: nurse.id, name: nurse.user.displayName })),
       medications: medications.map((medication: any) => ({ id: medication.id, name: medication.name, form: medication.form ?? "", strength: medication.strength ?? "", countryId: medication.countryId ?? "", countryName: medication.country?.name ?? "" })),
-      prescriptionParameters: prescriptionParameters.map((parameter) => ({ category: parameter.category, code: parameter.code, label: parameter.label })),
+      prescriptionParameters: prescriptionParameters.map((parameter) => ({ category: parameter.category, code: parameter.code, label: parameter.label, labelEn: (parameter as any).labelEn ?? null })),
       departments: organization.departments.map((department) => ({ id: department.id, name: department.name })),
       rooms: organization.rooms.map((room) => ({ id: room.id, code: room.code || `ROOM-${room.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`, name: room.name, type: room.type, isOperatingRoom: room.isOperatingRoom, isActive: room.isActive })),
-      patients: visiblePatientLinks.map(mapPatient),
-      archivedPatients: archivedPatientLinks.map(mapPatient),
+      patients: visiblePatientLinks.map((link) => mapPatient({ ...link, isArchived: (link as any).isArchived })),
+      archivedPatients: archivedPatientLinks.map((link) => mapPatient({ ...link, isArchived: (link as any).isArchived })),
       medicalRecords: visibleRecords.map((record) => ({ id: record.id, patientId: record.patientId, doctorId: record.doctorId })),
-      appointments: visibleAppointments.map((appointment) => ({ ...slotFields(appointment.startsAt, appointment.endsAt), id: appointment.id, patientId: appointment.patientId, doctorId: appointment.doctorId, medicalRecordId: appointment.medicalRecordId ?? "", reason: appointment.reason ?? "", status: appointment.status, type: appointment.type, roomId: appointment.roomId ?? "" })),
-      consultations: visibleConsultations.map((consultation: any) => ({ id: consultation.id, patientId: consultation.patientId, doctorId: consultation.doctorId, appointmentId: consultation.appointmentId ?? "", medicalRecordId: consultation.medicalRecordId ?? "", notes: consultation.notes ?? "", diagnosis: consultation.diagnosis ?? "", createdAt: consultation.createdAt.toISOString(), validatedAt: consultation.validatedAt?.toISOString() ?? null, status: consultation.status, prescriptions: (consultation.prescriptions ?? []).map((prescription: any) => ({ id: prescription.id, consultationId: prescription.consultationId, appointmentId: prescription.appointmentId ?? "", validatedAt: prescription.validatedAt?.toISOString() ?? null, note: prescription.note ?? "", items: (prescription.items ?? []).map((item: any) => ({ id: item.id, medicationId: item.medicationId ?? "", medicationName: item.medication?.name ?? item.freeText ?? "", countryId: item.medication?.countryId ?? "", dosage: item.dosage ?? "", frequency: item.frequency ?? "", duration: item.duration ?? "", instructions: item.instructions ?? "", quantity: item.quantity == null ? null : Number(item.quantity) })) })) })),
-      operations: visibleOperations.map((operation) => ({ ...slotFields(operation.scheduledStart, operation.scheduledEnd), id: operation.id, appointmentId: operation.appointmentId ?? "", patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId ?? "", teamIds: operation.team.map((entry) => entry.nurseId ?? entry.doctorId ?? ""), title: operation.title, report: operation.report ?? "", status: operation.status, roomId: operation.roomId ?? "" })),
+      appointments: visibleAppointments.map((appointment) => ({ ...slotFields(appointment.startsAt, appointment.endsAt), id: appointment.id, patientId: appointment.patientId, doctorId: appointment.doctorId, medicalRecordId: appointment.medicalRecordId ?? "", reason: appointment.reason ?? "", status: appointment.status, type: appointment.typeParameter?.code ?? appointment.type, typeParameterId: appointment.typeParameterId ?? "", roomId: appointment.roomId ?? "" })),
+      consultations: visibleConsultations.map((consultation: any) => ({ id: consultation.id, patientId: consultation.patientId, doctorId: consultation.doctorId, appointmentId: consultation.appointmentId ?? "", medicalRecordId: consultation.medicalRecordId ?? "", notes: decryptField(consultation.notes) ?? "", diagnosis: decryptField(consultation.diagnosis) ?? "", createdAt: consultation.createdAt.toISOString(), validatedAt: consultation.validatedAt?.toISOString() ?? null, status: consultation.status, prescriptions: (consultation.prescriptions ?? []).map((prescription: any) => ({ id: prescription.id, consultationId: prescription.consultationId, appointmentId: prescription.appointmentId ?? "", validatedAt: prescription.validatedAt?.toISOString() ?? null, note: decryptField(prescription.note) ?? "", items: (prescription.items ?? []).map((item: any) => ({ id: item.id, medicationId: item.medicationId ?? "", medicationName: item.medication?.name ?? decryptField(item.freeText) ?? "", countryId: item.medication?.countryId ?? "", dosage: decryptField(item.dosage) ?? "", frequency: decryptField(item.frequency) ?? "", duration: decryptField(item.duration) ?? "", instructions: decryptField(item.instructions) ?? "", quantity: item.quantity == null ? null : Number(item.quantity) })) })) })),
+      operations: visibleOperations.map((operation) => ({ ...slotFields(operation.scheduledStart, operation.scheduledEnd), id: operation.id, appointmentId: operation.appointmentId ?? "", patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId ?? "", teamIds: operation.team.map((entry) => entry.nurseId ?? entry.doctorId ?? ""), title: decryptField(operation.title) ?? "", indication: decryptField(operation.indication) ?? "", report: decryptField(operation.report) ?? "", status: operation.status, roomId: operation.roomId ?? "" })),
       inventory: organization.inventoryItems.map((item) => ({ id: item.id, name: item.name, type: item.type, unit: item.unit })),
       stockMovements: stockLots.flatMap((lot) => lot.movements.length ? lot.movements.map((movement) => ({ id: movement.id, itemId: lot.inventoryItemId ?? "", deltaInThousandths: Number(movement.quantity) * (movement.type === "OUTBOUND" || movement.type === "RESERVATION" ? -1000 : 1000), reason: movement.reason ?? "", createdAt: movement.createdAt.toISOString() })) : [{ id: `lot-${lot.id}`, itemId: lot.inventoryItemId ?? "", deltaInThousandths: Number(lot.quantity) * 1000, reason: "Stock initial", createdAt: new Date().toISOString() }]),
-      documents: [],
+      documents: documents.map(({ id, consultationId, title, type, createdAt }) => ({
+        id, consultationId, title: decryptField(title), type, createdAt: createdAt.toISOString(),
+      })),
     };
   }
 
@@ -109,7 +174,7 @@ export class ClinicService {
     if (!link) throw new NotFoundException("Patient introuvable dans cet établissement.");
     await this.prisma.$transaction(async (tx) => {
       await lockSchedule(tx);
-      await tx.patient.update({ where: { id: patientId }, data: { isArchived: archived } });
+      await tx.patientOrganization.update({ where: { patientId_organizationId: { patientId, organizationId } }, data: { isArchived: archived } });
       await tx.appointment.updateMany({ where: { organizationId, patientId }, data: { status: archived ? "ARCHIVED" : "PLANNED" } });
       await tx.consultation.updateMany({ where: { organizationId, patientId }, data: { status: archived ? "ARCHIVED" : "DRAFT" } });
       await tx.operation.updateMany({ where: { organizationId, patientId }, data: { status: archived ? "ARCHIVED" : "PLANNED" } });
@@ -125,12 +190,29 @@ export class ClinicService {
       this.prisma.consultation.count({ where: { organizationId, patientId, status: { not: "ARCHIVED" as any } } }),
       this.prisma.operation.count({ where: { organizationId, patientId, status: { not: "ARCHIVED" as any } } }),
     ]);
-    return { patient: `${link.patient.firstName} ${link.patient.lastName}`, isArchived: link.patient.isArchived, appointments, consultations, operations };
+    return { patient: `${link.patient.firstName} ${link.patient.lastName}`, isArchived: (link as any).isArchived, appointments, consultations, operations };
   }
 
   async saveContext(organizationId: string, payload: unknown, canEditOrganization: boolean, user: AuthUser) {
-    const data = payload as { organization?: { countryIds?: unknown }; medications?: any[]; rooms?: any[]; patients?: any[]; appointments?: any[]; consultations?: any[]; operations?: any[]; inventory?: any[]; stockMovements?: any[] };
+    const data = payload as { organization?: { countryIds?: unknown }; medications?: any[]; rooms?: any[]; patients?: any[]; appointments?: any[]; consultations?: any[]; operations?: any[]; inventory?: any[]; stockMovements?: any[]; documents?: unknown };
+    if (data.documents !== undefined && !Array.isArray(data.documents)) throw new BadRequestException("Références de documents invalides.");
+    const documents = (data.documents ?? []).map(parseDocument);
+    const scopedDoctorId = user.doctorId && !user.isPlatformAdmin && !user.roles.includes("ADMIN") ? user.doctorId : undefined;
     await this.prisma.$transaction(async (tx) => {
+      // Verify the persisted owner before applying any changes from the context.
+      if (documents.length) {
+        if (!canAccessDocuments(user, organizationId, true)) this.forbidden();
+        const ids = [...new Set(documents.map(({ consultationId }) => consultationId))];
+        const allowed = await tx.consultation.count({ where: {
+          id: { in: ids }, organizationId, doctorId: scopedDoctorId,
+          patient: { organizations: { some: { organizationId, isArchived: false } } },
+        } });
+        if (allowed !== ids.length) this.forbidden();
+        await tx.documentReference.createMany({
+          data: documents.map((document) => ({ ...document, title: encryptField(document.title)! })),
+          skipDuplicates: true,
+        });
+      }
       if (data.appointments?.length || data.operations?.length) await lockSchedule(tx);
       if (data.organization?.countryIds !== undefined) {
         if (!canEditOrganization) this.forbidden();
@@ -153,24 +235,33 @@ export class ClinicService {
         await tx.room.upsert({ where: { id: room.id }, update: { code, name: room.name, type: room.type || (room.isOperatingRoom ? "OPERATION" : "CONSULTATION"), isOperatingRoom: Boolean(room.isOperatingRoom), isActive: room.isActive !== false }, create: { id: room.id, organizationId, code, name: room.name, type: room.type || (room.isOperatingRoom ? "OPERATION" : "CONSULTATION"), isOperatingRoom: Boolean(room.isOperatingRoom), isActive: room.isActive !== false } });
       }
       for (const patient of data.patients ?? []) {
-        const saved = await tx.patient.upsert({ where: { id: patient.id }, update: { firstName: patient.firstName, lastName: patient.lastName, cin: patient.cin || null, passportCode: patient.passportCode || null, phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null }, create: { id: patient.id, firstName: patient.firstName, lastName: patient.lastName, cin: patient.cin || null, passportCode: patient.passportCode || null, phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null } });
+        const saved = await tx.patient.upsert({ where: { id: patient.id }, update: { firstName: patient.firstName, lastName: patient.lastName, cin: encryptField(patient.cin || null), cinHash: hashField(patient.cin), passportCode: encryptField(patient.passportCode || null), passportCodeHash: hashField(patient.passportCode), phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null }, create: { id: patient.id, firstName: patient.firstName, lastName: patient.lastName, cin: encryptField(patient.cin || null), cinHash: hashField(patient.cin), passportCode: encryptField(patient.passportCode || null), passportCodeHash: hashField(patient.passportCode), phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null } });
         await tx.patientOrganization.upsert({ where: { patientId_organizationId: { patientId: saved.id, organizationId } }, update: {}, create: { patientId: saved.id, organizationId } });
       }
       for (const appointment of data.appointments ?? []) {
         const startsAt = clinicDateTime(appointment.date, appointment.startTime);
         const endsAt = clinicDateTime(appointment.date, appointment.endTime);
+        // A new appointment is an explicit return to care. Reactivate only this
+        // organization link. Historical archive snapshots remain available.
+        await tx.patientOrganization.updateMany({
+          where: { patientId: appointment.patientId, organizationId, isArchived: true },
+          data: { isArchived: false },
+        });
         if (activeAppointments.includes(appointment.status)) {
           await assertPortalAppointmentAvailable(tx, { doctorIds: [appointment.doctorId], patientId: appointment.patientId, startsAt, endsAt, excludeAppointmentId: appointment.id });
         }
         const medicalRecord = await tx.medicalRecord.upsert({ where: { organizationId_patientId_doctorId: { organizationId, patientId: appointment.patientId, doctorId: appointment.doctorId } }, update: {}, create: { organizationId, patientId: appointment.patientId, doctorId: appointment.doctorId } });
-        const fields = { patientId: appointment.patientId, doctorId: appointment.doctorId, medicalRecordId: medicalRecord.id, roomId: appointment.roomId || null, startsAt, endsAt, status: appointment.status, type: appointment.type || "CONSULTATION", reason: appointment.reason || null };
+        const appointmentCode = appointment.type || "CONSULTATION";
+        const typeParameter = await tx.parameter.findFirst({ where: { category: "APPOINTMENT_TYPE", code: appointmentCode, isActive: true, OR: [{ organizationId }, { organizationId: null }] }, orderBy: { organizationId: "desc" } });
+        if (!typeParameter) throw new NotFoundException(`Type de rendez-vous introuvable: ${appointmentCode}`);
+        const fields = { patientId: appointment.patientId, doctorId: appointment.doctorId, medicalRecordId: medicalRecord.id, roomId: appointment.roomId || null, startsAt, endsAt, status: appointment.status, type: appointmentCode, typeParameterId: typeParameter.id, reason: appointment.reason || null };
         await tx.appointment.upsert({ where: { id: appointment.id, organizationId }, update: fields, create: { id: appointment.id, organizationId, ...fields } });
       }
       for (const consultation of data.consultations ?? []) {
         const medicalRecord = await tx.medicalRecord.upsert({ where: { organizationId_patientId_doctorId: { organizationId, patientId: consultation.patientId, doctorId: consultation.doctorId } }, update: {}, create: { organizationId, patientId: consultation.patientId, doctorId: consultation.doctorId } });
-        await tx.consultation.upsert({ where: { id: consultation.id }, update: { patientId: consultation.patientId, doctorId: consultation.doctorId, medicalRecordId: medicalRecord.id, appointmentId: consultation.appointmentId || null, notes: consultation.notes || null, diagnosis: consultation.diagnosis || null, validatedAt: consultation.validatedAt ? new Date(consultation.validatedAt) : null, status: consultation.validatedAt ? "VALIDATED" : "DRAFT" }, create: { id: consultation.id, organizationId, patientId: consultation.patientId, doctorId: consultation.doctorId, medicalRecordId: medicalRecord.id, appointmentId: consultation.appointmentId || null, notes: consultation.notes || null, diagnosis: consultation.diagnosis || null, validatedAt: consultation.validatedAt ? new Date(consultation.validatedAt) : null, status: consultation.validatedAt ? "VALIDATED" : "DRAFT" } });
+        await tx.consultation.upsert({ where: { id: consultation.id, organizationId, doctorId: scopedDoctorId }, update: { patientId: consultation.patientId, doctorId: consultation.doctorId, medicalRecordId: medicalRecord.id, appointmentId: consultation.appointmentId || null, notes: encryptField(consultation.notes || null), diagnosis: encryptField(consultation.diagnosis || null), validatedAt: consultation.validatedAt ? new Date(consultation.validatedAt) : null, status: consultation.validatedAt ? "VALIDATED" : "DRAFT" }, create: { id: consultation.id, organizationId, patientId: consultation.patientId, doctorId: consultation.doctorId, medicalRecordId: medicalRecord.id, appointmentId: consultation.appointmentId || null, notes: encryptField(consultation.notes || null), diagnosis: encryptField(consultation.diagnosis || null), validatedAt: consultation.validatedAt ? new Date(consultation.validatedAt) : null, status: consultation.validatedAt ? "VALIDATED" : "DRAFT" } });
         for (const prescription of consultation.prescriptions ?? []) {
-          await (tx.prescription as any).upsert({ where: { id: prescription.id }, update: { consultationId: consultation.id, appointmentId: prescription.appointmentId || null, validatedAt: prescription.validatedAt ? new Date(prescription.validatedAt) : null, note: prescription.note || null }, create: { id: prescription.id, consultationId: consultation.id, appointmentId: prescription.appointmentId || null, validatedAt: prescription.validatedAt ? new Date(prescription.validatedAt) : null, note: prescription.note || null } });
+          await (tx.prescription as any).upsert({ where: { id: prescription.id }, update: { consultationId: consultation.id, appointmentId: prescription.appointmentId || null, validatedAt: prescription.validatedAt ? new Date(prescription.validatedAt) : null, note: encryptField(prescription.note || null) }, create: { id: prescription.id, consultationId: consultation.id, appointmentId: prescription.appointmentId || null, validatedAt: prescription.validatedAt ? new Date(prescription.validatedAt) : null, note: encryptField(prescription.note || null) } });
           await tx.prescriptionItem.deleteMany({ where: { prescriptionId: prescription.id } });
           for (const item of prescription.items ?? []) {
             let medicationId = item.medicationId && item.medicationId !== "__new__" ? item.medicationId : null;
@@ -178,7 +269,7 @@ export class ClinicService {
               const existingMedication = await tx.medication.findFirst({ where: { name: item.medicationName.trim() } });
               medicationId = existingMedication?.id ?? (await (tx.medication as any).create({ data: { name: item.medicationName.trim(), countryId: item.countryId || defaultCountryId } })).id;
             }
-            await (tx.prescriptionItem as any).create({ data: { prescriptionId: prescription.id, medicationId, freeText: medicationId ? null : item.medicationName || null, dosage: item.dosage || null, frequency: item.frequency || null, duration: item.duration || null, instructions: item.instructions || null, quantity: item.quantity ? Number(item.quantity) : null } });
+            await (tx.prescriptionItem as any).create({ data: { prescriptionId: prescription.id, medicationId, freeText: medicationId ? null : encryptField(item.medicationName || null), dosage: encryptField(item.dosage || null), frequency: encryptField(item.frequency || null), duration: encryptField(item.duration || null), instructions: encryptField(item.instructions || null), quantity: item.quantity ? Number(item.quantity) : null } });
           }
         }
       }
@@ -189,7 +280,7 @@ export class ClinicService {
         if (activeOperations.includes(operation.status)) {
           await assertPortalAppointmentAvailable(tx, { doctorIds: [operation.responsibleDoctorId, ...teamIds], patientId: operation.patientId, startsAt: scheduledStart, endsAt: scheduledEnd, excludeAppointmentId: operation.appointmentId || undefined });
         }
-        const fields = { appointmentId: operation.appointmentId || null, patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId || null, roomId: operation.roomId || null, title: operation.title, scheduledStart, scheduledEnd, status: operation.status, report: operation.report || null };
+        const fields = { appointmentId: operation.appointmentId || null, patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId || null, roomId: operation.roomId || null, title: encryptField(operation.title) ?? "", indication: encryptField(operation.indication || null), scheduledStart, scheduledEnd, status: operation.status, report: encryptField(operation.report || null) };
         await tx.operation.upsert({ where: { id: operation.id, organizationId }, update: fields, create: { id: operation.id, organizationId, ...fields } });
         await tx.operationTeam.deleteMany({ where: { operationId: operation.id } });
         for (const personId of teamIds) {

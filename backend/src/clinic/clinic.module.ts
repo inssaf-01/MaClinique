@@ -4,10 +4,12 @@ import { ClinicController } from "./clinic.controller";
 import { ClinicService } from "./clinic.service";
 import { PatientPortalController } from "./patient-portal.controller";
 import { PatientPortalService } from "./patient-portal.service";
+import { PatientArchiveService } from "./patient-archive.service";
 
 @Module({
   imports: [AuthModule],
   controllers: [ClinicController, PatientPortalController],
-  providers: [ClinicService, PatientPortalService],
+  providers: [ClinicService, PatientPortalService, PatientArchiveService],
+  exports: [PatientArchiveService],
 })
 export class ClinicModule {}

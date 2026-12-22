@@ -23,6 +23,11 @@ class ProfileDto extends AccountEmailDto {
   @IsOptional() @IsString() currentPassword?: string;
 }
 
+class ChangePasswordDto {
+  @IsString() currentPassword!: string;
+  @IsString() @MinLength(12) @MaxLength(128) @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d]).+$/) newPassword!: string;
+}
+
 class ConfirmPasswordResetDto extends AccountEmailDto {
   @IsString() @Matches(/^\d{6}$/) code!: string;
   @IsString() @MinLength(12) @MaxLength(128) password!: string;
@@ -48,6 +53,12 @@ export class AuthController {
   @UseGuards(AuthGuard)
   updateProfile(@Req() request: Request & { user: AuthUser }, @Body() body: ProfileDto) {
     return this.auth.updateProfile(request.user, body);
+  }
+
+  @Post("password")
+  @UseGuards(AuthGuard)
+  changePassword(@Req() request: Request & { user: AuthUser }, @Body() body: ChangePasswordDto) {
+    return this.auth.changePassword(request.user, body.currentPassword, body.newPassword);
   }
 
   @Post("password-reset/request")

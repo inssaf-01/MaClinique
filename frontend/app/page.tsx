@@ -1,17 +1,23 @@
 "use client";
 
-import { CalendarDays, ChevronRight, ClipboardList, Clock3, FileText, Plus, Stethoscope, Users, type LucideIcon } from "lucide-react";
+import { Activity, AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, ClipboardList, Clock3, FileText, Plus, Stethoscope, UserRound, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
+import { PlatformDashboard } from "./platform/dashboard";
 import { EmptyState, StatusPill } from "./shared/components";
 import { useClinic } from "./clinique/clinic-provider";
 import { useLanguage } from "./i18n";
-import { appointmentStatuses, bySchedule, clinicDay, formatDay, patientName, recordName, type ClinicData } from "./clinique/model";
+import { appointmentStatuses, bySchedule, clinicDay, formatDay, formatRecordedDate, patientName, recordName, type ClinicData } from "./clinique/model";
 import { isAppointmentScheduled, isOperationScheduled } from "./clinique/rules";
+import { getAuthSession } from "./auth-client";
 
 export default function DashboardPage() {
   const clinic = useClinic();
   const { t } = useLanguage();
   const today = clinicDay();
+  const session = getAuthSession();
+  if (session?.user.isPlatformAdmin) return <PlatformDashboard />;
+  if (session?.user.roles.includes("ADMIN")) return <OrganizationAdminDashboard data={clinic?.data ?? emptyClinicData} today={today} />;
+  if (session?.user.roles.includes("DOCTOR") && session.user.doctorId) return <DoctorDashboard data={clinic?.data ?? emptyClinicData} today={today} doctorId={session.user.doctorId} doctorName={session.user.name} />;
 
   return (
     <>
@@ -35,6 +41,76 @@ const emptyClinicData: ClinicData = {
   doctors: [], nurses: [], departments: [], rooms: [], patients: [], medicalRecords: [], appointments: [],
   consultations: [], operations: [], inventory: [], stockMovements: [], documents: [],
 };
+
+function OrganizationAdminDashboard({ data, today }: { data: ClinicData; today: string }) {
+  const { t } = useLanguage();
+  const horizon = new Date(`${today}T23:59:59Z`); horizon.setUTCDate(horizon.getUTCDate() + 7);
+  const upcoming = data.appointments.filter(entry => entry.date >= today && entry.date <= horizon.toISOString().slice(0, 10) && isAppointmentScheduled(entry.status));
+  const todayAppointments = upcoming.filter(entry => entry.date === today);
+  const activePatients = data.patients.filter(patient => !patient.isArchived).length;
+  const openOperations = data.operations.filter(entry => entry.date >= today && isOperationScheduled(entry.status) && entry.status !== "COMPLETED");
+  const drafts = data.consultations.filter(entry => entry.status === "DRAFT").length;
+  const doctorLoad = data.doctors.map(doctor => ({ ...doctor, count: upcoming.filter(entry => entry.doctorId === doctor.id).length })).sort((a, b) => b.count - a.count);
+  const recentConsultations = [...data.consultations].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
+  const alerts = [
+    drafts ? { tone: "amber", icon: AlertTriangle, label: `${drafts} ${t("consultation(s) en brouillon")}`, hint: t("Notes à valider par l’équipe médicale"), href: "/consultations" } : null,
+    openOperations.length ? { tone: "violet", icon: Stethoscope, label: `${openOperations.length} ${t("opération(s) planifiée(s)")}`, hint: t("Vérifier les salles et les équipes"), href: "/operations" } : null,
+  ].filter(Boolean) as { tone: string; icon: LucideIcon; label: string; hint: string; href: string }[];
+  return <>
+    <div className="welcome-row">
+      <div><p className="eyebrow">{data.organization.name} · {today}</p><h1>{t("Pilotage de l’établissement")}</h1><p className="dashboard-subtitle">{t("Une vue opérationnelle sur les équipes, les flux et la capacité de l’établissement.")}</p></div>
+      <Link className="primary-button" href="/admin"><Users size={17} /> {t("Gérer l’équipe")}</Link>
+    </div>
+    <div className="metric-grid organization-metrics">
+      <MetricCard Icon={Users} label={t("Patients actifs")} context={t("Fiches accessibles")} value={activePatients} tone="teal" href="/patients" />
+      <MetricCard Icon={CalendarDays} label={t("Rendez-vous · 7 jours")} context={`${todayAppointments.length} ${t("aujourd’hui")}`} value={upcoming.length} tone="blue" href="/agenda" />
+      <MetricCard Icon={Stethoscope} label={t("Opérations planifiées")} context={t("Capacité à coordonner")} value={openOperations.length} tone="violet" href="/operations" />
+      <MetricCard Icon={ClipboardList} label={t("Brouillons médicaux")} context={t("À valider")} value={drafts} tone="amber" href="/consultations" />
+    </div>
+    <div className="dashboard-grid organization-dashboard-grid">
+      <section className="panel">
+        <div className="panel-heading"><div><h2>{t("Charge des médecins")}</h2><small className="panel-caption">{t("Rendez-vous planifiés sur les 7 prochains jours")}</small></div><Activity size={17} className="panel-heading-icon" /></div>
+        {doctorLoad.length ? <div className="workload-list">{doctorLoad.map(doctor => <Link className="workload-row" href={`/agenda?medecin=${doctor.id}`} key={doctor.id}><span className="doctor-avatar">{doctor.name.split(" ").slice(-2).map(part => part[0]).join("")}</span><span><strong>{doctor.name}</strong><small>{doctor.specialty || t("Médecin")}</small></span><b>{doctor.count}<small>{t("RDV")}</small></b><ChevronRight size={16} /></Link>)}</div> : <EmptyState>{t("Aucun médecin enregistré.")}</EmptyState>}
+      </section>
+      <section className="panel">
+        <div className="panel-heading"><h2>{t("Points d’attention")}</h2><AlertTriangle size={17} className="panel-heading-icon" /></div>
+        {alerts.length ? <div className="dashboard-alerts">{alerts.map(({ tone, icon: Icon, label, hint, href }) => <Link className={`dashboard-alert ${tone}`} href={href} key={label}><Icon size={17} /><span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={16} /></Link>)}</div> : <div className="dashboard-success"><CheckCircle2 size={20} /><span><strong>{t("Aucun point critique")}</strong><small>{t("L’activité de l’établissement est à jour.")}</small></span></div>}
+      </section>
+    </div>
+    <div className="bottom-grid">
+      <section className="panel"><div className="panel-heading"><h2>{t("Dernières consultations")}</h2><Link className="quiet-button" href="/consultations">{t("Tout voir")} <ChevronRight size={16} /></Link></div>{recentConsultations.length ? <ul className="management-list">{recentConsultations.map(entry => <li key={entry.id}><span className="list-icon blue"><ClipboardList size={15} /></span><span><strong>{patientName(data.patients, entry.patientId)}</strong><small>{recordName(data.doctors, entry.doctorId)} · {formatRecordedDate(entry.createdAt)}</small></span><span className={`status-dot ${entry.status === "VALIDATED" ? "success" : "warning"}`} /></li>)}</ul> : <EmptyState>{t("Aucune consultation récente.")}</EmptyState>}</section>
+      <section className="panel"><div className="panel-heading"><h2>{t("Actions de gestion")}</h2></div><div className="quick-actions"><QuickAction Icon={Users} label={t("Ajouter un patient")} href="/patients?nouveau=1" /><QuickAction Icon={UserRound} label={t("Ajouter un professionnel")} href="/admin" /><QuickAction Icon={Activity} label={t("Voir l’activité")} href="/historiqueRdv" /></div></section>
+    </div>
+  </>;
+}
+
+function DoctorDashboard({ data, today, doctorId, doctorName }: { data: ClinicData; today: string; doctorId: string; doctorName: string }) {
+  const { t } = useLanguage();
+  const ownAppointments = data.appointments.filter(entry => entry.doctorId === doctorId);
+  const todayAppointments = ownAppointments.filter(entry => entry.date === today && isAppointmentScheduled(entry.status)).sort(bySchedule);
+  const upcoming = ownAppointments.filter(entry => entry.date >= today && isAppointmentScheduled(entry.status)).sort(bySchedule);
+  const ownConsultations = data.consultations.filter(entry => entry.doctorId === doctorId);
+  const drafts = ownConsultations.filter(entry => entry.status === "DRAFT");
+  const ownOperations = data.operations.filter(entry => entry.responsibleDoctorId === doctorId && entry.date >= today && isOperationScheduled(entry.status));
+  const patientsSeen = new Set(ownAppointments.map(entry => entry.patientId)).size;
+  return <>
+    <div className="welcome-row">
+      <div><p className="eyebrow">{formatDay(today, { weekday: "long", day: "numeric", month: "long" })}</p><h1>{t("Bonjour")}, {doctorName}</h1><p className="dashboard-subtitle">{t("Votre activité clinique, vos patients et vos priorités du jour.")}</p></div>
+      <Link className="primary-button" href="/consultations?nouveau=1"><Plus size={18} /> {t("Nouvelle consultation")}</Link>
+    </div>
+    <div className="metric-grid doctor-metrics">
+      <MetricCard Icon={CalendarDays} label={t("Rendez-vous aujourd’hui")} context={`${upcoming.length} ${t("à venir")}`} value={todayAppointments.length} tone="teal" href={`/agenda?jour=${today}`} />
+      <MetricCard Icon={Users} label={t("Patients suivis")} context={t("Dans votre activité")} value={patientsSeen} tone="blue" href="/patients" />
+      <MetricCard Icon={ClipboardList} label={t("Notes à finaliser")} context={t("Brouillons médicaux")} value={drafts.length} tone="amber" href="/consultations" />
+      <MetricCard Icon={Stethoscope} label={t("Opérations à venir")} context={t("Votre planning opératoire")} value={ownOperations.length} tone="violet" href="/operations" />
+    </div>
+    <div className="dashboard-grid doctor-dashboard-grid">
+      <section className="panel agenda-panel"><div className="panel-heading"><div><h2>{t("Ma journée")}</h2><small className="panel-caption">{t("Les rendez-vous qui nécessitent votre attention")}</small></div><Link className="quiet-button" href={`/agenda?jour=${today}`}>{t("Agenda complet")} <ChevronRight size={16} /></Link></div>{todayAppointments.length ? <div className="appointment-list">{todayAppointments.slice(0, 8).map(entry => <Link className="appointment-row" href={`/agenda?fiche=${entry.id}`} key={entry.id}><span className="time-block"><Clock3 size={14} /><b>{entry.startTime}</b></span><span className="patient-initials">{patientName(data.patients, entry.patientId).split(" ").slice(0, 2).map(part => part[0]).join("")}</span><span className="appointment-info"><strong>{patientName(data.patients, entry.patientId)}</strong><span>{entry.reason || t("Consultation")} · {appointmentStatuses[entry.status].label}</span></span><StatusPill {...appointmentStatuses[entry.status]} /><ChevronRight size={17} className="card-chevron" /></Link>)}</div> : <EmptyState>{t("Aucun rendez-vous planifié aujourd’hui.")}</EmptyState>}</section>
+      <section className="panel"><div className="panel-heading"><h2>{t("À traiter")}</h2><AlertTriangle size={17} className="panel-heading-icon" /></div>{drafts.length || ownOperations.length ? <div className="dashboard-alerts">{drafts.length > 0 && <Link className="dashboard-alert amber" href="/consultations"><ClipboardList size={17} /><span><strong>{drafts.length} {t("note(s) à finaliser")}</strong><small>{t("Valider les observations cliniques")}</small></span><ChevronRight size={16} /></Link>}{ownOperations.length > 0 && <Link className="dashboard-alert violet" href="/operations"><Stethoscope size={17} /><span><strong>{ownOperations.length} {t("opération(s) à venir")}</strong><small>{t("Vérifier le planning et les comptes rendus")}</small></span><ChevronRight size={16} /></Link>}</div> : <div className="dashboard-success"><CheckCircle2 size={20} /><span><strong>{t("Tout est à jour")}</strong><small>{t("Aucune action prioritaire détectée.")}</small></span></div>}</section>
+    </div>
+    <div className="bottom-grid"><section className="panel"><div className="panel-heading"><h2>{t("Prochains rendez-vous")}</h2><Link className="quiet-button" href="/agenda">{t("Voir l’agenda")} <ChevronRight size={16} /></Link></div>{upcoming.length ? <ul className="management-list">{upcoming.slice(0, 5).map(entry => <li key={entry.id}><span className="list-icon teal"><CalendarDays size={15} /></span><span><strong>{patientName(data.patients, entry.patientId)}</strong><small>{formatDay(entry.date, { day: "numeric", month: "short" })} · {entry.startTime} · {entry.reason || t("Rendez-vous")}</small></span></li>)}</ul> : <EmptyState>{t("Aucun rendez-vous à venir.")}</EmptyState>}</section><section className="panel"><div className="panel-heading"><h2>{t("Accès cliniques")}</h2></div><div className="quick-actions"><QuickAction Icon={ClipboardList} label={t("Mes consultations")} href="/consultations" /><QuickAction Icon={Users} label={t("Mes patients")} href="/patients" /><QuickAction Icon={FileText} label={t("Mes documents")} href="/documents" /></div></section></div>
+  </>;
+}
 
 function DashboardActivity({ data, today }: { data: ClinicData; today: string }) {
   const { t } = useLanguage();

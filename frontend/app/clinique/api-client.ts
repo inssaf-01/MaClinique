@@ -35,8 +35,11 @@ export async function persistClinicContext(data: ClinicData, previous: ClinicDat
   const session = getAuthSession();
   const organizationId = data.organization.id || session?.user.organizationId || configuredOrganizationId;
   const { organization, ...context } = data;
+  const existingDocumentIds = new Set(previous.documents.map(({ id }) => id));
   const payload = {
     ...context,
+    documents: data.documents.filter(({ id }) => !existingDocumentIds.has(id))
+      .map(({ id, consultationId, title, type }) => ({ id, consultationId, title, type })),
     appointments: changedRows(data.appointments, previous.appointments),
     operations: changedRows(data.operations, previous.operations),
     organization: countriesChanged ? organization : undefined,

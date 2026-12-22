@@ -47,6 +47,13 @@ export function ClinicProvider({ children }: { children: ReactNode }) {
     await pendingSave.current?.catch(() => undefined);
     const previous = currentData.current;
     try {
+      if (getAuthSession()?.user.isPlatformAdmin) {
+        currentData.current = persistedData.current = emptyClinicData;
+        setData(emptyClinicData);
+        setContexts([emptyClinicData]);
+        setError(null);
+        return;
+      }
       const remotes = await fetchClinicContexts();
       const currentOrganizationId = getAuthSession()?.user.organizationId;
       const remote = remotes.find((entry) => entry.organization.id === currentOrganizationId) ?? remotes[0] ?? await fetchClinicContext();
@@ -98,6 +105,9 @@ export function ClinicProvider({ children }: { children: ReactNode }) {
 
     currentData.current = updated;
     setData(updated);
+    // Keep every in-memory organization context in sync with the edited one.
+    // Availability views read `contexts`, while settings edits update `data`.
+    setContexts((current) => current.map((entry) => entry.organization.id === updated.organization.id ? updated : entry));
     const previousCountryIds = previous.organization.countryIds ?? [];
     const countryIds = updated.organization.countryIds ?? [];
     const countriesChanged = countryIds.length !== previousCountryIds.length || countryIds.some((id) => !previousCountryIds.includes(id));

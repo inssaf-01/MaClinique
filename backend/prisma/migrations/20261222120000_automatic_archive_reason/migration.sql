@@ -1,0 +1,1 @@
+ALTER TYPE "PatientArchiveReason" ADD VALUE IF NOT EXISTS 'AUTOMATIC';

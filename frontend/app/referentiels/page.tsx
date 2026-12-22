@@ -7,23 +7,19 @@ import { ConfirmDialog, Field, PaginatedTable, SelectMenu } from "../shared/comp
 import { useLanguage } from "../i18n";
 
 const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
-type Parameter = { id: string; category: string; code: string; label: string; description?: string | null; isActive: boolean };
-type ReferenceCategory = { code: string; label: string; description: string | null };
-type ReferenceFields = { code: string; label: string; description: string };
+type Parameter = { id: string; category: string; code: string; label: string; labelEn?: string | null; description?: string | null; isActive: boolean };
+type ReferenceCategory = { code: string; label: string; labelEn?: string | null; description: string | null };
+type ReferenceFields = { code: string; label: string; labelEn?: string; description: string };
 type ParameterForm = ReferenceFields & { category: string };
 
-const emptyFields: ReferenceFields = { code: "", label: "", description: "" };
-const builtInCategoryCodes = new Set([
-  "ROOM_TYPE", "APPOINTMENT_TYPE", "SERVICE_TYPE", "ORGANIZATION_TYPE",
-  "DOSAGE_UNIT", "PRESCRIPTION_FREQUENCY", "PRESCRIPTION_DURATION",
-]);
+const emptyFields: ReferenceFields = { code: "", label: "", labelEn: "", description: "" };
 const creationOptions = [
   { value: "value", label: "Ajouter une valeur" },
   { value: "category", label: "Créer une catégorie" },
 ] as const;
 
 export default function ReferentialsPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [session, setSession] = useState<AuthSession | null>(null);
   const [categories, setCategories] = useState<ReferenceCategory[]>([]);
   const [parameters, setParameters] = useState<Parameter[]>([]);
@@ -82,8 +78,8 @@ export default function ReferentialsPage() {
 
   const creatingCategory = modal === "create" && creationType === "category";
   const fields = creatingCategory ? categoryForm : valueForm;
-  const categoryOptions = categories.map(({ code, label }) => ({ value: code, label, translateLabel: builtInCategoryCodes.has(code) }));
-  const categoryLabels = new Map(categoryOptions.map((option) => [option.value, option.translateLabel ? t(option.label) : option.label]));
+  const categoryOptions = categories.map(({ code, label, labelEn }) => ({ value: code, label, labelEn }));
+  const categoryLabels = new Map(categories.map(({ code, label, labelEn }) => [code, language === "en" ? (labelEn || label) : label]));
 
   function openCreate() {
     setEditing(null);
@@ -97,7 +93,7 @@ export default function ReferentialsPage() {
 
   function openEdit(parameter: Parameter) {
     setEditing(parameter);
-    setValueForm({ category: parameter.category, code: parameter.code, label: parameter.label, description: parameter.description ?? "" });
+    setValueForm({ category: parameter.category, code: parameter.code, label: parameter.label, labelEn: parameter.labelEn ?? "", description: parameter.description ?? "" });
     setFormError("");
     setModal("edit");
   }
@@ -170,27 +166,28 @@ export default function ReferentialsPage() {
         <SelectMenu
           value={category}
           onChange={setCategory}
-          ariaLabel="Filtrer par catégorie"
+          ariaLabel={t("Filtrer par catégorie")}
           options={[{ value: "", label: "Toutes les catégories" }, ...categoryOptions]}
         />
         <SelectMenu
           value={state}
           onChange={setState}
-          ariaLabel="Filtrer par état"
+          ariaLabel={t("Filtrer par état")}
           options={[{ value: "", label: "Tous les états" }, { value: "active", label: "Actifs" }, { value: "archived", label: "Archivés" }]}
         />
         <button type="button" className="primary-button reference-add-button" onClick={openCreate} disabled={saving}><Plus size={17} /> {t("Ajouter")}</button>
       </div>
       {message && <p className="form-notice reference-message" role="status">{t(message)}</p>}
       <PaginatedTable
-        headers={["Catégorie", "Code", "Libellé", "État", "Actions"]}
+        headers={["Catégorie", "Code", "Libellé", "Libellé en anglais", "État", "Actions"]}
         items={filtered}
         getKey={(parameter) => parameter.id}
         emptyLabel={category && !query && !state ? "Aucune valeur dans cette catégorie." : "Aucun référentiel ne correspond à ces filtres."}
         renderRow={(parameter) => <tr key={parameter.id}>
           <td>{categoryLabels.get(parameter.category) ?? parameter.category}</td>
           <th scope="row">{parameter.code}</th>
-          <td title={parameter.description ?? undefined}>{builtInCategoryCodes.has(parameter.category) ? t(parameter.label) : parameter.label}</td>
+          <td title={parameter.description ?? undefined}>{parameter.label}</td>
+          <td>{parameter.labelEn || "—"}</td>
           <td>{t(parameter.isActive ? "Actif" : "Archivé")}</td>
           <td className="table-actions actions-column">
             <button type="button" className="table-action icon-action" title={t("Modifier")} aria-label={`${t("Modifier")} ${parameter.label}`} onClick={() => openEdit(parameter)} disabled={saving}><Pencil size={15} /></button>
@@ -258,6 +255,15 @@ export default function ReferentialsPage() {
               required
             />
           </Field>
+          {!creatingCategory && <Field label="Libellé en anglais">
+            <input
+              name="labelEn"
+              value={valueForm.labelEn ?? ""}
+              onChange={(event) => updateFields("labelEn", event.target.value)}
+              placeholder="Consultation room"
+              maxLength={160}
+            />
+          </Field>}
           <Field label="Description" wide>
             <textarea name="description" rows={3} value={fields.description} onChange={(event) => updateFields("description", event.target.value)} />
           </Field>
@@ -271,8 +277,8 @@ export default function ReferentialsPage() {
         </footer>
       </form>
     </dialog>}
-    <ConfirmDialog open={Boolean(archiveTarget)} title="Archiver le référentiel" message={archiveTarget ? `Voulez-vous archiver « ${archiveTarget.label} » ?` : ""} confirmLabel="Archiver" onCancel={() => setArchiveTarget(null)} onConfirm={() => void archive()} />
-    <ConfirmDialog open={Boolean(restoreTarget)} title="Désarchiver le référentiel" message={restoreTarget ? `Voulez-vous réactiver « ${restoreTarget.label} » ?` : ""} confirmLabel="Désarchiver" onCancel={() => setRestoreTarget(null)} onConfirm={() => void restore()} />
+    <ConfirmDialog open={Boolean(archiveTarget)} title="Archiver le référentiel" message={archiveTarget ? "Voulez-vous archiver ce référentiel ?" : ""} confirmLabel="Archiver" onCancel={() => setArchiveTarget(null)} onConfirm={() => void archive()} />
+    <ConfirmDialog open={Boolean(restoreTarget)} title="Désarchiver le référentiel" message={restoreTarget ? "Voulez-vous réactiver ce référentiel ?" : ""} confirmLabel="Désarchiver" onCancel={() => setRestoreTarget(null)} onConfirm={() => void restore()} />
   </div>;
 }
 

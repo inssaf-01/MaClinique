@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Prisma } from "@prisma/client";
 import type { AuthUser } from "../auth/auth.types";
 import { PrismaService } from "../prisma/prisma.service";
+import { decryptField } from "../security/field-encryption";
 import { activeAppointments, activeOperations, appointmentSlot, clinicDateTime, clinicWindow, lockSchedule, slotFields, slotMinutes } from "./schedule";
 
 type Slot = { startsAt: Date; endsAt: Date };
@@ -67,11 +68,11 @@ export class PatientPortalService {
       orderBy: { validatedAt: "desc" },
     });
     return prescriptions.map(({ id, validatedAt, note, items, consultation, appointment }) => ({
-      id, validatedAt, note, doctor: displayDoctor(consultation.doctor),
+      id, validatedAt, note: decryptField(note) ?? "", doctor: displayDoctor(consultation.doctor),
       appointmentDate: appointment?.organizationId === organizationId && appointment.patientId === patientId
         ? appointment.startsAt.toISOString().slice(0, 10) : null,
       items: items.map(({ id, medication, freeText, dosage, frequency, duration, instructions, quantity }) => ({
-        id, medicationName: medication?.name ?? freeText, strength: medication?.strength, dosage, frequency, duration, instructions,
+        id, medicationName: medication?.name ?? decryptField(freeText), strength: medication?.strength, dosage: decryptField(dosage), frequency: decryptField(frequency), duration: decryptField(duration), instructions: decryptField(instructions),
         quantity: quantity?.toNumber() ?? null,
       })),
     }));
@@ -93,9 +94,17 @@ export class PatientPortalService {
   }
 
   async doctorInbox(user: AuthUser) {
+    if (!user.organizationId || !user.doctorId || !user.roles.includes("DOCTOR")) {
+      throw new ForbiddenException("Accès réservé au médecin actif de cet établissement.");
+    }
+    const activeDoctor = await this.prisma.doctor.findFirst({
+      where: { id: user.doctorId, ...this.activeDoctor(user.organizationId) },
+      select: { id: true },
+    });
+    if (!activeDoctor) throw new ForbiddenException("Accès réservé au médecin actif de cet établissement.");
     const doctorId = this.doctorId(user);
     const requests = await this.prisma.appointmentRequest.findMany({
-      where: { organizationId: user.organizationId, doctorId, patientLink: { patient: { isArchived: false } } },
+      where: { organizationId: user.organizationId, doctorId, patientLink: { isArchived: false } },
       include: requestDetails, orderBy: { createdAt: "desc" },
     });
     return requests.map(displayRequest);
@@ -109,7 +118,7 @@ export class PatientPortalService {
   async createRequest(user: AuthUser, input: SlotInput & { doctorId: string; reason?: string }) {
     return this.prisma.$transaction(async (tx) => {
       await lockSchedule(tx);
-      const { patientId, organizationId } = await this.patientLink(tx, user);
+      const { patientId, organizationId } = await this.patientLink(tx, user, true);
       await this.requireDoctor(tx, organizationId, input.doctorId, true);
       const slot = appointmentSlot(input.date, input.startTime);
       const doctorId = input.doctorId;
@@ -161,13 +170,14 @@ export class PatientPortalService {
     });
   }
 
-  private async patientLink(db: Prisma.TransactionClient, user: AuthUser) {
+  private async patientLink(db: Prisma.TransactionClient, user: AuthUser, reactivate = false) {
     if (!user.organizationId || !user.roles.includes("PATIENT")) throw new ForbiddenException("Accès réservé aux patients.");
     const link = await db.patientOrganization.findFirst({
-      where: { organizationId: user.organizationId, portalUserId: user.userId, patient: { isArchived: false } },
+      where: { organizationId: user.organizationId, portalUserId: user.userId, ...(reactivate ? {} : { isArchived: false }) } as any,
       select: { patientId: true, organizationId: true },
     });
     if (!link) throw new ForbiddenException("Votre compte doit être rattaché à une fiche patient active. Contactez votre établissement.");
+    if (reactivate) await db.patientOrganization.update({ where: { patientId_organizationId: link }, data: { isArchived: false } });
     return link;
   }
 
@@ -187,7 +197,7 @@ export class PatientPortalService {
 
   private async doctorRequest(db: Prisma.TransactionClient, user: AuthUser, id: string) {
     const request = await db.appointmentRequest.findFirst({
-      where: { id, organizationId: user.organizationId, doctorId: this.doctorId(user), patientLink: { patient: { isArchived: false } } },
+      where: { id, organizationId: user.organizationId, doctorId: this.doctorId(user), patientLink: { isArchived: false } },
     });
     if (!request) throw new NotFoundException("Demande introuvable.");
     if (request.status !== "PENDING" && request.status !== "PROPOSED") throw new ConflictException("Cette demande a déjà été traitée.");
@@ -211,6 +221,7 @@ export class PatientPortalService {
     const record = await tx.medicalRecord.upsert({
       where: { organizationId_patientId_doctorId: identity }, update: {}, create: identity,
     });
+    await tx.patientOrganization.updateMany({ where: { patientId, organizationId, isArchived: true }, data: { isArchived: false } });
     const appointment = await tx.appointment.create({
       data: { ...identity, ...slot, reason, medicalRecordId: record.id, status: "CONFIRMED" },
       select: { id: true },

@@ -8,7 +8,7 @@ import { hashPassword, verifyPassword } from "./passwords";
 const sessionIncludes = {
   organizationLinks: {
     where: { active: true, organization: { isActive: true } },
-    include: { organization: { select: { name: true } } },
+    select: { role: true, roleId: true, organizationId: true, active: true, organization: { select: { name: true, isActive: true } } },
     orderBy: [{ organization: { name: "asc" } }, { organizationId: "asc" }],
   },
   doctorProfile: { select: { id: true } },
@@ -88,21 +88,55 @@ export class AuthService {
     }
   }
 
+  async changePassword(actor: AuthUser, currentPassword: string, newPassword: string) {
+    const existing = await this.prisma.user.findUnique({ where: { id: actor.userId }, select: { authVersion: true, passwordHash: true } });
+    if (!existing || existing.authVersion !== actor.authVersion) throw new UnauthorizedException("Session expirée.");
+    if (!existing.passwordHash || !(await verifyPassword(currentPassword, existing.passwordHash)).valid) {
+      throw new BadRequestException("Le mot de passe actuel est incorrect.");
+    }
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d]).{12,128}$/.test(newPassword)) {
+      throw new BadRequestException("Le nouveau mot de passe doit contenir au moins 12 caractères, une majuscule, une minuscule, un chiffre et un caractère spécial.");
+    }
+    if (newPassword === currentPassword) throw new BadRequestException("Le nouveau mot de passe doit être différent de l’ancien.");
+    await this.prisma.user.update({ where: { id: actor.userId }, data: { passwordHash: await hashPassword(newPassword) } });
+    return { ok: true };
+  }
+
   private async createSession(user: LoginUser, preferredOrganizationId?: string, requireOrganization = false) {
     const preferred = user.organizationLinks.find((link) => link.organizationId === preferredOrganizationId);
     if (requireOrganization && !preferred) throw new ForbiddenException("Ce compte n’est pas rattaché à cet établissement actif.");
     const membership = preferred ?? user.organizationLinks[0];
     if (!membership && !user.isPlatformAdmin) throw new UnauthorizedException("Aucun établissement actif pour ce compte.");
     const organizationId = membership?.organizationId ?? "";
-    const roles = user.organizationLinks.filter((link) => link.organizationId === organizationId).map((link) => link.role);
-    const organizationsById = new Map(user.organizationLinks.map((link) => [link.organizationId, { id: link.organizationId, name: link.organization.name }]));
+    const memberships = user.organizationLinks.filter((link) => link.organizationId === organizationId);
+    const roles = memberships.map((link) => link.role);
+    const organizationsById = new Map<string, { id: string; name: string }>();
+    if (user.isPlatformAdmin) {
+      for (const link of user.organizationLinks) organizationsById.set(link.organizationId, { id: link.organizationId, name: link.organization.name });
+    } else {
+      const accessibleLinks = await Promise.all(user.organizationLinks.map(async (link) => {
+        const roleFilter = link.roleId ? { id: link.roleId } : { code: link.role };
+        const permission = await (this.prisma as any).rolePermission.findFirst({
+          where: { OR: [
+            { organizationRole: { organizationId: link.organizationId, ...roleFilter, isActive: true } },
+            { organizationRoleId: null, role: link.role },
+          ], permission: { isActive: true, OR: [{ code: { endsWith: ":read" } }, { code: { endsWith: ":write" } }] } },
+          select: { permission: { select: { code: true } } },
+        }).catch(() => null);
+        return permission ? link : null;
+      }));
+      for (const link of accessibleLinks) if (link) organizationsById.set(link.organizationId, { id: link.organizationId, name: link.organization.name });
+    }
     // L'administrateur plateforme n'est pas membre d'un établissement : ses
     // droits sont donc la totalité des permissions actives définies en base.
     // Pour les autres comptes, les droits proviennent exclusivement des
     // liaisons RolePermission persistées.
     const permissionRows = user.isPlatformAdmin
       ? await (this.prisma as any).permission.findMany({ where: { isActive: true }, select: { code: true } }).catch(() => [] as { code: string }[])
-      : await (this.prisma as any).rolePermission.findMany({ where: { role: { in: roles.filter((role) => role !== "PATIENT") }, permission: { isActive: true } }, include: { permission: true } }).catch(() => [] as { permission: { code: string } }[]);
+      : await (this.prisma as any).rolePermission.findMany({ where: { OR: [
+          { organizationRole: { organizationId, OR: memberships.filter((m) => m.role !== "PATIENT").map((m) => m.roleId ? { id: m.roleId } : { code: m.role }), isActive: true } },
+          { organizationRoleId: null, role: { in: memberships.filter((m) => m.role !== "PATIENT").map((m) => m.role) } },
+        ], permission: { isActive: true } }, include: { permission: true } }).catch(() => [] as { permission: { code: string } }[]);
     const dynamicPermissions: string[] = user.isPlatformAdmin
       ? (permissionRows as { code: string }[]).map((row) => row.code)
       : (permissionRows as { permission: { code: string } }[]).map((row) => row.permission.code);
@@ -152,7 +186,7 @@ export class AuthService {
         isPlatformAdmin: true,
         organizationLinks: user.isPlatformAdmin || !user.organizationId ? false : {
           where: { organizationId: user.organizationId, active: true, organization: { isActive: true } },
-          select: { role: true },
+          select: { role: true, roleId: true },
         },
       },
     });
@@ -166,9 +200,13 @@ export class AuthService {
       throw new UnauthorizedException("Les rattachements de cette session ont changé.");
     }
     if (user.roles.includes("PATIENT") && user.permissions.length) {
+      const staffRoleIds = memberships.flatMap(({ role, roleId }) => role === "PATIENT" ? [] : [roleId]);
       const staffRoles = memberships.flatMap(({ role }) => role === "PATIENT" ? [] : [role]);
       const staffPermissions = staffRoles.length ? await this.prisma.rolePermission.findMany({
-        where: { role: { in: staffRoles }, permission: { isActive: true } },
+        where: { OR: [
+          { organizationRole: { organizationId: user.organizationId, OR: staffRoleIds.map((id, index) => id ? { id } : { code: staffRoles[index] }), isActive: true } },
+          { organizationRoleId: null, role: { in: staffRoles as any } },
+        ], permission: { isActive: true } },
         select: { permission: { select: { code: true } } },
       }) : [];
       const allowed = new Set(staffPermissions.map(({ permission }) => permission.code));

@@ -1,11 +1,11 @@
 "use client";
 
 import {
-  Activity, BookOpen, Building2, CalendarDays, CalendarPlus, ChevronRight, ClipboardList, FileText, History, LayoutDashboard,
-  LogOut, Menu, Moon, Package, Pencil, Settings2, ShieldCheck, Stethoscope, Sun, UserRound, Users, X, type LucideIcon,
+  Activity, BookOpen, Building2, CalendarDays, CalendarPlus, ChevronRight, ClipboardList, FileText, Globe2, History, KeyRound, LayoutDashboard,
+  LogOut, Menu, Moon, Network, Package, Pencil, Settings2, ShieldCheck, Stethoscope, Sun, UserRound, Users, X, type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useClinic } from "./clinic-provider";
 import { clinicSections, isClinicSection } from "./navigation";
@@ -116,12 +116,12 @@ export function ClinicShell({ children }: { children: ReactNode }) {
     <>
       <a className="skip-link" href="#contenu">{t("Aller au contenu")}</a>
       {sidebarOpen && <button type="button" className="sidebar-backdrop" aria-label={t("Fermer la navigation")} onClick={() => setSidebarOpen(false)} />}
-      <aside id="navigation" className={`sidebar${sidebarOpen ? " sidebar-open" : ""}`}>
-        <Link href={home} className="brand-link" aria-label="Accueil MaClinique" onClick={() => setSidebarOpen(false)}>
+      <aside id="navigation" className={`sidebar${isPlatformAdmin ? " platform-nav" : ""}${sidebarOpen ? " sidebar-open" : ""}`}>
+        <Link href={home} className="brand-link" aria-label={t("Accueil MaClinique")} onClick={() => setSidebarOpen(false)}>
           <span className="brand-mark"><Activity size={21} strokeWidth={2.8} /></span>
           <span className="brand-copy"><strong>MaClinique</strong></span>
         </Link>
-        <button type="button" className="sidebar-close" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)}><X size={19} /></button>
+        <button type="button" className="sidebar-close" aria-label={t("Fermer le menu")} onClick={() => setSidebarOpen(false)}><X size={19} /></button>
 
         {!isPlatformAdmin && organizations.length > 1 && <div className="organization-picker">
           <div className="organization-picker-heading">
@@ -139,15 +139,9 @@ export function ClinicShell({ children }: { children: ReactNode }) {
           {organizationError && <span className="organization-picker-error" role="alert">{t("Impossible de changer d’établissement.")}</span>}
         </div>}
 
-        {isPlatformAdmin && <>
-          <div className="nav-section-label">{t("Plateforme")}</div>
-          <nav aria-label={t("Plateforme")}>
-            {navItem("/admin", t("Administration"), ShieldCheck)}
-            {navItem("/referentiels", t("Référentiels"), BookOpen)}
-          </nav>
-        </>}
+        {isPlatformAdmin && <PlatformNavigation close={() => setSidebarOpen(false)} />}
 
-        {roles.includes("PATIENT") && <>
+        {!isPlatformAdmin && roles.includes("PATIENT") && <>
           <div className="nav-section-label">{t("Espace patient")}</div>
           <nav aria-label={t("Espace patient")}>
             {navItem("/patient/rendez-vous", t("Mes rendez-vous"), CalendarDays)}
@@ -161,7 +155,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
           <nav aria-label={t("Vue d’ensemble")}>
             {canReadClinical("appointments:read") && navItem("/", t("Tableau de bord"), LayoutDashboard)}
             {canReadClinical("appointments:read") && navItem("/agenda", t(clinicSections.agenda), CalendarDays)}
-            {session?.user.doctorId && navItem("/demandes-rdv", t("Demandes de rendez-vous"), CalendarPlus)}
+            {session?.user.doctorId && roles.includes("DOCTOR") && navItem("/demandes-rdv", t("Demandes de rendez-vous"), CalendarPlus)}
             {canReadClinical("appointments:read") && navItem("/historiqueRdv", t(clinicSections.historiqueRdv), History)}
             {canReadClinical("patients:read") && navItem("/patients", t(clinicSections.patients), Users)}
             {canReadClinical("consultations:read") && navItem("/consultations", t(clinicSections.consultations), ClipboardList)}
@@ -189,10 +183,10 @@ export function ClinicShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      <div className="content-shell">
-        <header className={`topbar${isDashboard ? " dashboard-topbar" : ""}`}>
+      <div className={isPlatformAdmin && isDashboard ? "content-shell platform-home" : "content-shell"}>
+        <header className={`topbar${isDashboard && !isPlatformAdmin ? " dashboard-topbar" : ""}`}>
           <button type="button" className="mobile-menu" aria-label={t("Ouvrir le menu")} aria-controls="navigation" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><Menu size={21} /></button>
-          <div className="breadcrumb"><span>{organization?.name || organizations.find(({ id }) => id === session?.user.organizationId)?.name || "MaClinique"}</span><ChevronRight size={14} /><b>{currentTitle}</b></div>
+          <div className="breadcrumb"><span>{isPlatformAdmin ? "MaClinique" : organization?.name || organizations.find(({ id }) => id === session?.user.organizationId)?.name || "MaClinique"}</span><ChevronRight size={14} /><b>{isPlatformAdmin && isDashboard ? t("Plateforme") : currentTitle}</b></div>
           <div className="topbar-actions"><LanguagePicker /><button type="button" className="theme-toggle" onClick={() => setDarkMode((value) => !value)} aria-label={darkMode ? t("Thème clair") : t("Thème sombre")} title={darkMode ? t("Thème clair") : t("Thème sombre")}>{darkMode ? <Sun size={16} /> : <Moon size={16} />}</button></div>
         </header>
         <main id="contenu" className="page-content" tabIndex={-1} inert={switchingOrganization || undefined}>
@@ -202,4 +196,32 @@ export function ClinicShell({ children }: { children: ReactNode }) {
       </div>
     </>
   );
+}
+
+function PlatformNavigation({ close }: { close: () => void }) {
+  const { t } = useLanguage();
+  const path = usePathname();
+  const query = useSearchParams();
+  const current = path === "/admin" ? "/admin?section=" + (query.get("section") || "users") : path;
+  function navItem(href: string, label: string, Icon: LucideIcon) {
+    return <Link href={href} className={href === current ? "nav-item nav-item-active" : "nav-item"}
+      aria-current={href === current ? "page" : undefined} onClick={close}>
+      <Icon size={18} aria-hidden /><span>{label}</span>
+    </Link>;
+  }
+  return <>
+    <div className="nav-section-label">{t("Plateforme")}</div>
+    <nav aria-label={t("Plateforme")}>
+      {navItem("/", t("Vue d’ensemble"), LayoutDashboard)}
+      {navItem("/admin?section=organizations", t("Établissements"), Building2)}
+      {navItem("/admin?section=users", t("Utilisateurs"), Users)}
+    </nav>
+    <div className="nav-section-label">{t("Administration")}</div>
+    <nav aria-label={t("Administration")}>
+      {navItem("/admin?section=permissions", t("Rôles & privilèges"), KeyRound)}
+      {navItem("/admin?section=departments", t("Départements"), Network)}
+      {navItem("/admin?section=countries", t("Pays"), Globe2)}
+      {navItem("/referentiels", t("Référentiels"), BookOpen)}
+    </nav>
+  </>;
 }

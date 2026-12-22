@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Archive, Pencil } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil } from "lucide-react";
 import { authenticatedFetch } from "../auth-client";
 import { EditorDialog, EditorForm, EditorUnavailable, Field, LoadingPanel, ModuleHeading, PaginatedTable, SearchField, SelectMenu, StatusPill, readField } from "../shared/components";
 import { useClinic } from "./clinic-provider";
 import { clinicDay, formatDay as formatDate, matchesSearch, type Patient } from "./model";
 import { savePatient } from "./rules";
+import { useLanguage } from "../i18n";
 
 const href = "/patients";
 const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
@@ -28,11 +29,15 @@ function formatDay(dateOfBirth: string) {
 }
 
 export function PatientsView({ editor }: { editor?: string }) {
+  const { t } = useLanguage();
   const clinic = useClinic();
   const [query, setQuery] = useState("");
   const [archiveFilter, setArchiveFilter] = useState<"active" | "archived" | "all">("active");
   const [message, setMessage] = useState<string>();
   const [archiveCandidate, setArchiveCandidate] = useState<{ id: string; name: string; appointments: number; consultations: number; operations: number }>();
+  const [archiveReason, setArchiveReason] = useState<"MANUAL" | "BLACKLIST" | "DECEASED">("MANUAL");
+  const [checkedArchives, setCheckedArchives] = useState<string[]>([]);
+  const [checkedActive, setCheckedActive] = useState<string[]>([]);
   const activePatients = clinic?.data.patients ?? [];
   const archivedPatients = clinic?.data.archivedPatients ?? [];
   const patients = [...activePatients, ...archivedPatients];
@@ -41,6 +46,17 @@ export function PatientsView({ editor }: { editor?: string }) {
     .filter((patient) => matchesSearch(query, patient.firstName, patient.lastName, patient.cin, patient.passportCode, patient.phone))
     .sort((a, b) => a.lastName.localeCompare(b.lastName, "fr") || a.firstName.localeCompare(b.firstName, "fr"));
   const selected = activePatients.find((patient) => patient.id === editor);
+  const toggleArchive = (id: string) => setCheckedArchives((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  const toggleActive = (id: string) => setCheckedActive((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  async function archiveSelected() { await Promise.all(checkedActive.map((id) => authenticatedFetch(apiBase, `/clinic/patients/${id}/archive`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ archived: true, reason: "MANUAL" }) }))); window.location.reload(); }
+  async function restoreSelected() {
+    if (!checkedArchives.length) return;
+    const response = await authenticatedFetch(apiBase, "/clinic/patients/archives/restore", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ patientIds: checkedArchives }) });
+    if (!response.ok) { setMessage("Impossible de désarchiver les patients sélectionnés."); return; }
+    setMessage(`${checkedArchives.length} patient(s) désarchivé(s), avec leurs données médicales.`);
+    setCheckedArchives([]);
+    window.location.reload();
+  }
 
   async function archivePatient(id: string, name: string, confirmed = false) {
     const archived = activePatients.some((patient) => patient.id === id);
@@ -51,7 +67,7 @@ export function PatientsView({ editor }: { editor?: string }) {
       setArchiveCandidate({ id, name, appointments: summary.appointments ?? 0, consultations: summary.consultations ?? 0, operations: summary.operations ?? 0 });
       return;
     }
-    const response = await authenticatedFetch(apiBase, `/clinic/patients/${id}/archive`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ archived }) });
+    const response = await authenticatedFetch(apiBase, `/clinic/patients/${id}/archive`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ archived, reason: archiveReason }) });
     if (!response.ok) { setMessage(archived ? "Impossible d’archiver ce patient." : "Impossible de désarchiver ce patient."); return; }
     setMessage(`Patient ${name} ${archived ? "archivé" : "désarchivé"}.`);
     window.location.reload();
@@ -67,15 +83,15 @@ export function PatientsView({ editor }: { editor?: string }) {
           const row = target.closest("tr[data-patient-id]") as HTMLElement | null;
           if (button && row?.dataset.patientId) void archivePatient(row.dataset.patientId, row.dataset.patientName ?? "");
         }}>
-          <div className="module-toolbar"><SearchField label="Rechercher un patient" value={query} onChange={setQuery} /><label className="form-field compact-field"><span>État</span><SelectMenu value={archiveFilter} onChange={(value) => setArchiveFilter(value as typeof archiveFilter)} ariaLabel="État des patients" options={[{ value: "active", label: "Patients actifs" }, { value: "archived", label: "Patients archivés" }, { value: "all", label: "Tous les patients" }]} /></label></div>
+          <div className="module-toolbar"><SearchField label={t("Rechercher un patient")} value={query} onChange={setQuery} /><label className="form-field compact-field"><span>{t("État")}</span><SelectMenu value={archiveFilter} onChange={(value) => setArchiveFilter(value as typeof archiveFilter)} ariaLabel={t("État des patients")} options={[{ value: "active", label: t("Patients actifs") }, { value: "archived", label: t("Patients archivés") }, { value: "all", label: t("Tous les patients") }]} /></label>{archiveFilter !== "archived" && <button type="button" className="secondary-button" disabled={!checkedActive.length} onClick={() => void archiveSelected()}><Archive size={16} /> {t("Archiver la sélection")} ({checkedActive.length})</button>}{archiveFilter !== "active" && <button type="button" className="secondary-button" disabled={!checkedArchives.length} onClick={() => void restoreSelected()}><ArchiveRestore size={16} /> {t("Désarchiver la sélection")} ({checkedArchives.length})</button>}</div>
           {message && <p className="form-notice" role="status">{message}</p>}
-          <PaginatedTable headers={["Patient", "Date de naissance", "Téléphone", "Identité", "Actions"]} items={results} getKey={(patient) => patient.id} emptyLabel={query ? "Aucun patient ne correspond à la recherche." : "Aucun patient enregistré."} renderRow={(patient) => <tr key={patient.id} data-patient-id={patient.id} data-patient-name={`${patient.firstName} ${patient.lastName}`}><th scope="row"><Link className="record-link" href={`${href}?fiche=${patient.id}`} scroll={false}>{patient.firstName} {patient.lastName}</Link></th><td>{patient.dateOfBirth ? formatDay(patient.dateOfBirth) : "—"}</td><td>{patient.phone || "—"}</td><td>{patient.cin || patient.passportCode ? <div className="identity-tags">{patient.cin && <span className="identity-document"><span className="identity-tag identity-tag-cin">CIN</span><span className="identity-value">{patient.cin}</span></span>}{patient.passportCode && <span className="identity-document"><span className="identity-tag identity-tag-residence">Carte de séjour</span><span className="identity-value">{patient.passportCode}</span></span>}</div> : <StatusPill label="À vérifier" tone="amber" />}</td><td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${patient.id}`} scroll={false} title="Modifier" aria-label={`Modifier ${patient.firstName} ${patient.lastName}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title={patient.isArchived ? "Désarchiver" : "Archiver"} aria-label={`${patient.isArchived ? "Désarchiver" : "Archiver"} ${patient.firstName} ${patient.lastName}`} onClick={() => setMessage("Traitement en cours…")}><Archive size={15} /></button></td></tr>} />
+          <PaginatedTable headers={["", "Patient", "Date de naissance", "Téléphone", "Identité", "Actions"]} items={results} getKey={(patient) => patient.id} emptyLabel={query ? "Aucun patient ne correspond à la recherche." : "Aucun patient enregistré."} renderRow={(patient) => <tr key={patient.id} data-patient-id={patient.id} data-patient-name={`${patient.firstName} ${patient.lastName}`}><td><input type="checkbox" checked={(patient.isArchived ? checkedArchives : checkedActive).includes(patient.id)} onChange={() => patient.isArchived ? toggleArchive(patient.id) : toggleActive(patient.id)} aria-label={`Sélectionner ${patient.firstName} ${patient.lastName}`} /></td><th scope="row"><Link className="record-link" href={`${href}?fiche=${patient.id}`} scroll={false}>{patient.firstName} {patient.lastName}</Link></th><td>{patient.dateOfBirth ? formatDay(patient.dateOfBirth) : "—"}</td><td>{patient.phone || "—"}</td><td>{patient.cin || patient.passportCode ? <div className="identity-tags">{patient.cin && <span className="identity-document"><span className="identity-tag identity-tag-cin">CIN</span><span className="identity-value">{patient.cin}</span></span>}{patient.passportCode && <span className="identity-document"><span className="identity-tag identity-tag-residence">Carte de séjour</span><span className="identity-value">{patient.passportCode}</span></span>}</div> : <StatusPill label="À vérifier" tone="amber" />}</td><td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${patient.id}`} scroll={false} title="Modifier" aria-label={`Modifier ${patient.firstName} ${patient.lastName}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title={patient.isArchived ? "Désarchiver" : "Archiver"} aria-label={`${patient.isArchived ? "Désarchiver" : "Archiver"} ${patient.firstName} ${patient.lastName}`} onClick={() => setMessage("Traitement en cours…")}><Archive size={15} /></button></td></tr>} />
         </section>
       ) : <LoadingPanel />}
       {clinic && editor && (editor === "nouveau" || selected
         ? <PatientEditor key={editor} patient={selected} />
         : <EditorUnavailable closeHref={href} />)}
-      {archiveCandidate && <EditorDialog title="Archiver ce patient ?" closeHref={href} className="archive-confirm-dialog"><div className="archive-summary"><p>Le patient <strong>{archiveCandidate.name}</strong> possède actuellement :</p><ul><li><strong>{archiveCandidate.appointments}</strong> rendez-vous (y compris en attente et à venir)</li><li><strong>{archiveCandidate.consultations}</strong> consultation(s)</li><li><strong>{archiveCandidate.operations}</strong> opération(s)</li></ul><p className="form-note">Ces éléments seront conservés et marqués « Patient archivé ». Ils ne seront plus proposés dans les vues actives.</p><div className="editor-actions"><button type="button" className="secondary-button" onClick={() => setArchiveCandidate(undefined)}>Annuler</button><button type="button" className="primary-button" onClick={() => { const candidate = archiveCandidate; setArchiveCandidate(undefined); void archivePatient(candidate.id, candidate.name, true); }}>Archiver le patient</button></div></div></EditorDialog>}
+      {archiveCandidate && <EditorDialog title="Archiver ce patient ?" closeHref={href} className="archive-confirm-dialog"><div className="archive-summary"><p>Le patient <strong>{archiveCandidate.name}</strong> possède actuellement :</p><ul><li><strong>{archiveCandidate.appointments}</strong> rendez-vous (y compris en attente et à venir)</li><li><strong>{archiveCandidate.consultations}</strong> consultation(s)</li><li><strong>{archiveCandidate.operations}</strong> opération(s)</li></ul><Field label="Motif de l’archivage"><SelectMenu value={archiveReason} onChange={(value) => setArchiveReason(value as typeof archiveReason)} ariaLabel="Motif archivage" options={[{ value: "MANUAL", label: "Archivage manuel" }, { value: "BLACKLIST", label: "Liste noire" }, { value: "DECEASED", label: "Décédé" }]} /></Field><p className="form-note">Ces éléments seront conservés dans les tables d’archives et retirés des vues actives.</p><div className="editor-actions"><button type="button" className="secondary-button" onClick={() => setArchiveCandidate(undefined)}>Annuler</button><button type="button" className="primary-button" onClick={() => { const candidate = archiveCandidate; setArchiveCandidate(undefined); void archivePatient(candidate.id, candidate.name, true); }}>Archiver le patient</button></div></div></EditorDialog>}
     </>
   );
 }
@@ -101,3 +117,4 @@ function PatientEditor({ patient }: { patient?: Patient }) {
     </EditorDialog>
   );
 }
+

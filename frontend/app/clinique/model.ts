@@ -124,7 +124,7 @@ export type DocumentReference = {
 type NamedRecord = { id: string; name: string };
 export type Country = NamedRecord & { code: string; isActive?: boolean };
 export type Medication = NamedRecord & { form?: string; strength?: string; countryId?: string; countryName?: string };
-export type PrescriptionParameter = { category: string; code: string; label: string };
+export type PrescriptionParameter = { category: string; code: string; label: string; labelEn?: string | null };
 
 export type ClinicData = {
   organization: { id?: string; name: string; city: string; type: "CABINET" | "HOSPITAL"; countryIds?: string[] };

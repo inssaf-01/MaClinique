@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, ForbiddenException, Get, Header, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { OrganizationMemberRole } from "@prisma/client";
 import { ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
 import type { Request } from "express";
@@ -9,6 +9,12 @@ import { permissions } from "../auth/permissions";
 
 const userRoles = [...Object.values(OrganizationMemberRole), "PLATFORM_ADMIN"];
 type UserRole = OrganizationMemberRole | "PLATFORM_ADMIN";
+
+class OverviewQuery {
+  @IsIn(["7", "30", "90"]) days = "30";
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) start?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) end?: string;
+}
 
 class StaffDto {
   @IsUUID() organizationId!: string;
@@ -72,15 +78,19 @@ class CountryDto {
   @IsString() @Matches(/^[a-z]{2}$/i, { message: "Le code pays doit contenir deux lettres." }) code!: string;
   @IsString() @MaxLength(120) name!: string;
 }
-class ActiveStateDto { @IsBoolean() isActive!: boolean; }
+class ActiveStateDto {
+  @IsBoolean() isActive!: boolean;
+  @IsOptional() @IsIn(["ALL", "RECENT"]) restoreMode?: "ALL" | "RECENT";
+}
 
 class PermissionDto { @IsString() code!: string; @IsString() @MinLength(2) label!: string; @IsOptional() @IsString() description?: string; }
 class ParameterCategoryDto {
   @IsString() code!: string;
   @IsString() label!: string;
+  @IsOptional() @IsString() labelEn?: string;
   @IsOptional() @IsString() description?: string;
 }
-class ParameterDto { @IsString() category!: string; @IsString() code!: string; @IsString() @MinLength(2) label!: string; @IsOptional() @IsString() description?: string; }
+class ParameterDto { @IsString() category!: string; @IsString() code!: string; @IsString() @MinLength(2) label!: string; @IsOptional() @IsString() labelEn?: string; @IsOptional() @IsString() description?: string; }
 class RolePermissionsDto { @IsString({ each: true }) codes!: string[]; }
 
 @Controller("admin")
@@ -147,7 +157,7 @@ export class AdminController {
   }
 
   @Get("permissions")
-  getPermissions(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getPermissions(); }
+  getPermissions(@Req() request: Request & { user?: AuthUser }) { this.assertStaffAdmin(request.user); return this.admin.getPermissions(); }
 
   @Get("parameter-categories")
   getParameterCategories(@Req() request: Request & { user?: AuthUser }) {
@@ -186,6 +196,19 @@ export class AdminController {
   @Get("organizations")
   getOrganizations(@Req() request: Request & { user?: AuthUser }) { this.assertStaffAdmin(request.user); return this.admin.getOrganizations(request.user?.isPlatformAdmin ? undefined : request.user?.organizationId); }
 
+  @Get("platform-overview")
+  @Header("Cache-Control", "private, no-store")
+  getPlatformOverview(@Req() request: Request & { user?: AuthUser }, @Query() query: OverviewQuery) {
+    this.assertPlatformAdmin(request.user);
+    return this.admin.getPlatformOverview(Number(query.days), query.start, query.end);
+  }
+
+  @Get("departments")
+  getDepartments(@Req() request: Request & { user?: AuthUser }) { this.assertStaffAdmin(request.user); return this.admin.getDepartments(request.user?.isPlatformAdmin ? undefined : request.user?.organizationId); }
+
+  @Post("departments")
+  createDepartment(@Req() request: Request & { user?: AuthUser }, @Body() body: { name: string; labelEn?: string; organizationIds: string[] }) { this.assertStaffAdmin(request.user); return this.admin.createDepartment(body.name, body.organizationIds, request.user?.isPlatformAdmin ? undefined : request.user?.organizationId, body.labelEn); }
+
   @Get("countries")
   getCountries(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getCountries(); }
 
@@ -199,16 +222,23 @@ export class AdminController {
   setCountryState(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Body() body: ActiveStateDto) { this.assertPlatformAdmin(request.user); return this.admin.setCountryState(id, body.isActive); }
 
   @Patch("organizations/:id/state")
-  setOrganizationState(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Body() body: ActiveStateDto) { this.assertPlatformAdmin(request.user); return this.admin.setOrganizationState(id, body.isActive); }
+  setOrganizationState(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Body() body: ActiveStateDto) { this.assertPlatformAdmin(request.user); return this.admin.setOrganizationState(id, body.isActive, body.restoreMode ?? "ALL"); }
 
   @Post("permissions")
   createPermission(@Req() request: Request & { user?: AuthUser }, @Body() body: PermissionDto) { this.assertPlatformAdmin(request.user); return this.admin.createPermission(body); }
 
   @Put("roles/:role/permissions")
-  setRolePermissions(@Req() request: Request & { user?: AuthUser }, @Param("role") role: string, @Body() body: RolePermissionsDto) { this.assertPlatformAdmin(request.user); return this.admin.setRolePermissions(role.toUpperCase(), body.codes); }
+  setRolePermissions(@Req() request: Request & { user?: AuthUser }, @Param("role") role: string, @Body() body: RolePermissionsDto & { organizationId?: string }) { if (body.organizationId) { this.assertStaffAdmin(request.user); this.assertOrganizationScope(request.user!, body.organizationId); return this.admin.setOrganizationRolePermissions(body.organizationId, role.toUpperCase(), body.codes); } this.assertPlatformAdmin(request.user); return this.admin.setRolePermissions(role.toUpperCase(), body.codes); }
 
   private assertStaffAdmin(user?: AuthUser): asserts user is AuthUser {
     if (!user?.isPlatformAdmin && !(user?.roles.includes("ADMIN") && user.permissions.includes(permissions.STAFF_WRITE))) throw new ForbiddenException("Privilège insuffisant pour gérer les professionnels.");
+  }
+
+  @Post("organizations/:organizationId/roles")
+  createOrganizationRole(@Req() request: Request & { user?: AuthUser }, @Param("organizationId") organizationId: string, @Body() body: { code: string; label: string; permissions?: string[] }) {
+    this.assertStaffAdmin(request.user);
+    this.assertOrganizationScope(request.user!, organizationId);
+    return this.admin.createOrganizationRole(organizationId, body);
   }
 
   private assertOrganizationScope(user: AuthUser, organizationId: string) {
