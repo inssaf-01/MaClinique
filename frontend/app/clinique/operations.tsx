@@ -19,35 +19,36 @@ export function OperationsView({ editor }: { editor?: string }) {
   const clinic = useClinic();
   const { t } = useLanguage();
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState("OPEN");
   const [message, setMessage] = useState<string | null>(null);
   const data = clinic?.data;
   const session = getAuthSession();
+  const nurseOnly = Boolean(session?.user.roles.includes("NURSE") && !session.user.roles.includes("ADMIN") && !session.user.isPlatformAdmin);
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
   const scopedDoctor = hydrated && Boolean(session?.user.roles.includes("DOCTOR") && !session.user.isPlatformAdmin && !session.user.roles.includes("ADMIN"));
   const results = data?.operations
-    .filter((entry) => (!status || entry.status === status) && matchesSearch(query, entry.title, patientName(data.patients, entry.patientId), recordName(data.rooms, entry.roomId)))
+    .filter((entry) => (status === "OPEN" ? entry.status !== "COMPLETED" : (!status || entry.status === status)) && matchesSearch(query, entry.title, patientName(data.patients, entry.patientId), recordName(data.rooms, entry.roomId)))
     .sort(bySchedule) ?? [];
-  const selected = data?.operations.find((entry) => entry.id === editor);
+  const selected = nurseOnly ? undefined : data?.operations.find((entry) => entry.id === editor);
 
   return (
     <>
-      <ModuleHeading title="Dossiers opératoires" description="Interventions, équipes, blocs et comptes rendus opératoires." action={{ href: `${href}?nouveau=1`, label: "Planifier une opération" }} />
+      <ModuleHeading title="Dossiers opératoires" description="Interventions, équipes, blocs et comptes rendus opératoires." action={nurseOnly ? undefined : { href: `${href}?nouveau=1`, label: "Planifier une opération" }} />
       {clinic?.error && <p className="form-error" role="alert">{clinic.error}</p>}
       {data ? (
-        <section className="panel module-panel" aria-label="Planning opératoire">
+        <section className={`panel module-panel${nurseOnly ? " nurse-readonly-panel" : ""}`} aria-label="Planning opératoire">
           <div className="module-toolbar">
             <SearchField label="Rechercher une intervention" value={query} onChange={setQuery} />
-            <SelectMenu className="filter-select" ariaLabel="Filtrer les opérations" value={status} onChange={setStatus} options={[{ value: "", label: "Tous les statuts" }, ...Object.entries(operationStatuses).map(([value, entry]) => ({ value, label: entry.label }))]} />
+            <SelectMenu className="filter-select" ariaLabel="Filtrer les opérations" value={status} onChange={setStatus} options={[{ value: "OPEN", label: t("Non terminées") }, { value: "", label: t("Tous les statuts") }, ...Object.entries(operationStatuses).map(([value, entry]) => ({ value, label: t(entry.label) }))]} />
           </div>
           {message && <p className="form-notice" role="status">{message}</p>}
-          <PaginatedTable headers={["Intervention", "Date et horaire", scopedDoctor ? "Bloc" : "Bloc et équipe", "Statut", "Actions"]} items={results} getKey={(entry) => entry.id} emptyLabel="Aucune intervention ne correspond à ces critères." renderRow={(entry) => <tr key={entry.id}>
+          <PaginatedTable headers={["Intervention", "Date et horaire", scopedDoctor ? "Bloc" : "Bloc et équipe", "Statut", ...(!nurseOnly ? ["Actions"] : [])]} items={results} getKey={(entry) => entry.id} emptyLabel="Aucune intervention ne correspond à ces critères." renderRow={(entry) => <tr key={entry.id}>
             <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${entry.id}`} scroll={false}>{entry.title}</Link><small>{patientName(data.patients, entry.patientId)}</small></th>
             <td className="cell-lines nowrap"><span>{formatDay(entry.date)}</span><small>{entry.startTime} – {entry.endTime}</small></td>
             <td className="cell-lines"><span>{recordName(data.rooms, entry.roomId)}</span>{!scopedDoctor && <small>{recordName(data.doctors, entry.responsibleDoctorId)}</small>}<small className="operation-team-preview">{entry.teamIds.length ? `${entry.teamIds.length} ${t(entry.teamIds.length > 1 ? "membres" : "membre")} · ${entry.teamIds.map((id) => recordName([...data.doctors, ...data.nurses], id)).filter((name) => name !== "—").join(", ")}` : t("Équipe à définir")}</small></td>
             <td><StatusPill {...operationStatuses[entry.status]} /></td>
-            <td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${entry.id}`} scroll={false} title="Modifier" aria-label={`Modifier ${entry.title}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label={`Archiver ${entry.title}`} onClick={() => setMessage("L’archivage des opérations sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td>
+            {!nurseOnly && <td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${entry.id}`} scroll={false} title="Modifier" aria-label={`Modifier ${entry.title}`}><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label={`Archiver ${entry.title}`} onClick={() => setMessage("L’archivage des opérations sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td>}
           </tr>} />
         </section>
       ) : <LoadingPanel />}

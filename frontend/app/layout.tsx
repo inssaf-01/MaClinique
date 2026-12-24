@@ -4,6 +4,7 @@ import "./clinique/clinic.css";
 import { ClinicProvider } from "./clinique/clinic-provider";
 import { ClinicShell } from "./clinique/shell";
 import { LanguageProvider } from "./i18n";
+import { Suspense } from "react";
 
 export const metadata: Metadata = {
   title: { default: "MaClinique · Tableau de bord", template: "%s · MaClinique" },
@@ -15,7 +16,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="fr">
       <body>
-        <LanguageProvider><ClinicProvider><ClinicShell>{children}</ClinicShell></ClinicProvider></LanguageProvider>
+        <LanguageProvider><ClinicProvider><Suspense fallback={null}><ClinicShell>{children}</ClinicShell></Suspense></ClinicProvider></LanguageProvider>
       </body>
     </html>
   );

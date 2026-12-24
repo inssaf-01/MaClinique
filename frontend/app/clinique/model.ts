@@ -46,6 +46,8 @@ export type Patient = {
   lastName: string;
   dateOfBirth: string;
   phone: string;
+  bloodGroup: string;
+  allergies: string;
   cin: string;
   passportCode: string;
   isArchived?: boolean;
@@ -62,6 +64,9 @@ export type RoomType = "CONSULTATION" | "OPERATION" | "OTHER";
 
 export type Appointment = ScheduleSlot & {
   id: string;
+  /** Present when an appointment is displayed in a multi-establishment view. */
+  organizationId?: string;
+  organizationName?: string;
   medicalRecordId?: string;
   patientId: string;
   doctorId: string;
@@ -99,6 +104,7 @@ export type Operation = ScheduleSlot & {
   title: string;
   report: string;
   status: OperationStatus;
+  accessible?: boolean;
 };
 
 export type InventoryItem = {
@@ -142,6 +148,7 @@ export type ClinicData = {
   nurses: NamedRecord[];
   medications: Medication[];
   prescriptionParameters: PrescriptionParameter[];
+  bloodGroups: PrescriptionParameter[];
   documentTypes: DocumentTypeOption[];
   departments: NamedRecord[];
   rooms: (NamedRecord & { code?: string; isOperatingRoom: boolean; isActive?: boolean; type?: RoomType | string })[];

@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Header, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, Header, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { OrganizationMemberRole } from "@prisma/client";
 import { ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
 import type { Request } from "express";
@@ -208,6 +208,12 @@ export class AdminController {
 
   @Post("departments")
   createDepartment(@Req() request: Request & { user?: AuthUser }, @Body() body: { name: string; labelEn?: string; organizationIds: string[] }) { this.assertStaffAdmin(request.user); return this.admin.createDepartment(body.name, body.organizationIds, request.user?.isPlatformAdmin ? undefined : request.user?.organizationId, body.labelEn); }
+
+  @Put("departments/:id")
+  updateDepartment(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string, @Body() body: { name: string; labelEn?: string; organizationIds: string[] }) { this.assertStaffAdmin(request.user); return this.admin.updateDepartment(id, body.name, body.organizationIds, request.user?.isPlatformAdmin ? undefined : request.user?.organizationId, body.labelEn); }
+
+  @Delete("departments/:id")
+  deleteDepartment(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string) { this.assertStaffAdmin(request.user); return this.admin.deleteDepartment(id, request.user?.isPlatformAdmin ? undefined : request.user?.organizationId); }
 
   @Get("countries")
   getCountries(@Req() request: Request & { user?: AuthUser }) { this.assertPlatformAdmin(request.user); return this.admin.getCountries(); }

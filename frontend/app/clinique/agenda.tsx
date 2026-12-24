@@ -28,14 +28,43 @@ const agendaPeriods = [
 ] as const;
 type AgendaPeriod = typeof agendaPeriods[number]["value"];
 
-export function AgendaView({ editor, initialStatus, initialDate, initialStartTime, initialEndTime, initialDoctor, history = false }: { editor?: string; initialStatus?: string; initialDate?: string; initialStartTime?: string; initialEndTime?: string; initialDoctor?: string; history?: boolean }) {
+function mergeClinicContexts(contexts: ClinicData[]): ClinicData {
+  const first = contexts[0];
+  if (!first || contexts.length === 1) return first;
+  const unique = <T extends { id: string }>(rows: T[]) => [...new Map(rows.map((row) => [row.id, row])).values()];
+  return {
+    ...first,
+    organization: { ...first.organization, id: "all", name: "Tous les établissements" },
+    countries: unique(contexts.flatMap((entry) => entry.countries)),
+    doctors: unique(contexts.flatMap((entry) => entry.doctors)),
+    nurses: unique(contexts.flatMap((entry) => entry.nurses)),
+    medications: unique(contexts.flatMap((entry) => entry.medications)),
+    prescriptionParameters: contexts.flatMap((entry) => entry.prescriptionParameters),
+    bloodGroups: contexts.flatMap((entry) => entry.bloodGroups),
+    documentTypes: contexts.flatMap((entry) => entry.documentTypes),
+    departments: unique(contexts.flatMap((entry) => entry.departments)),
+    rooms: unique(contexts.flatMap((entry) => entry.rooms)),
+    patients: unique(contexts.flatMap((entry) => entry.patients)),
+    archivedPatients: unique(contexts.flatMap((entry) => entry.archivedPatients ?? [])),
+    medicalRecords: unique(contexts.flatMap((entry) => entry.medicalRecords)),
+    appointments: contexts.flatMap((entry) => entry.appointments.map((appointment) => ({ ...appointment, organizationId: entry.organization.id, organizationName: entry.organization.name }))),
+    consultations: unique(contexts.flatMap((entry) => entry.consultations)),
+    operations: unique(contexts.flatMap((entry) => entry.operations)),
+    inventory: unique(contexts.flatMap((entry) => entry.inventory)),
+    stockMovements: unique(contexts.flatMap((entry) => entry.stockMovements)),
+    documents: unique(contexts.flatMap((entry) => entry.documents)),
+  };
+}
+
+export function AgendaView({ editor, initialStatus, initialDate, initialStartTime, initialEndTime, initialDoctor, initialOrganization, history = false }: { editor?: string; initialStatus?: string; initialDate?: string; initialStartTime?: string; initialEndTime?: string; initialDoctor?: string; initialOrganization?: string; history?: boolean }) {
   const clinic = useClinic();
   const { t, language } = useLanguage();
   const [today, setToday] = useState(() => clinicDay());
   const [day, setDay] = useState<string | undefined>(initialDate && isClinicDay(initialDate) ? initialDate : undefined);
-  const defaultPeriod: AgendaPeriod = "upcoming";
+  const defaultPeriod: AgendaPeriod = history ? "all" : "upcoming";
   const [period, setPeriod] = useState<AgendaPeriod>(defaultPeriod);
   const [doctor, setDoctor] = useState(initialDoctor ?? "");
+  const [doctorSearch, setDoctorSearch] = useState("");
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const [status, setStatus] = useState(initialStatus && Object.hasOwn(appointmentStatuses, initialStatus) ? initialStatus : "");
@@ -53,22 +82,43 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
     };
   }, []);
   const session = getAuthSession();
+  const nurseOnly = Boolean(session?.user.roles.includes("NURSE") && !session.user.roles.includes("ADMIN") && !session.user.isPlatformAdmin);
   const canFilterDoctors = Boolean(session?.user.isPlatformAdmin || session?.user.roles.includes("ADMIN"));
+  const canCreateAppointments = Boolean(!session?.user.roles.includes("NURSE") && (session?.user.isPlatformAdmin || session?.user.roles.includes("ADMIN") || session?.user.permissions.includes("appointments:write")));
   const scopedDoctor = Boolean(session?.user.roles.includes("DOCTOR") && !canFilterDoctors);
   const data = clinic?.data;
-  const soleDoctorAdmin = Boolean(data?.doctors.length === 1 && session?.user.roles.includes("DOCTOR") && session?.user.roles.includes("ADMIN") && !session?.user.isPlatformAdmin);
-  const selected = data?.appointments.find((appointment) => appointment.id === editor);
+  const contexts = clinic?.contexts?.filter((entry) => entry.organization.id) ?? (data ? [data] : []);
+  const [selectedOrganization, setSelectedOrganization] = useState(initialOrganization ?? "");
+  const organizationScope = selectedOrganization || (initialOrganization === "all" ? "all" : session?.user.organizationId ?? "");
+  const visibleContexts = organizationScope && organizationScope !== "all" ? contexts.filter((entry) => entry.organization.id === organizationScope) : contexts;
+  const displayData = visibleContexts.length > 1 ? mergeClinicContexts(visibleContexts) : visibleContexts[0] ?? data;
+  const soleDoctorAdmin = Boolean(displayData?.doctors.length === 1 && session?.user.roles.includes("DOCTOR") && session?.user.roles.includes("ADMIN") && !session?.user.isPlatformAdmin);
+  const singleDoctorOrganization = Boolean(displayData?.doctors.length === 1);
+  const selected = displayData?.appointments.find((appointment) => appointment.id === editor);
+  const editorData = selected?.organizationId ? contexts.find((entry) => entry.organization.id === selected.organizationId) ?? data : (initialOrganization && initialOrganization !== "all" ? contexts.find((entry) => entry.organization.id === initialOrganization) ?? data : data);
+  const doctorMatches = (displayData?.doctors ?? []).filter((entry) => matchesSearch(doctorSearch, entry.name)).slice(0, 6);
+  const selectedDoctorName = displayData?.doctors.find((entry) => entry.id === doctor)?.name;
   const date = day ?? selected?.date ?? today;
   // An explicitly selected date determines the period it belongs to.
   const activePeriod = day && period !== "all" ? (day < today ? "past" : "upcoming") : period;
   const historyStatuses = new Set(["COMPLETED", "NO_SHOW", "CANCELLED", "ARCHIVED"]);
-  const filteredAppointments = data?.appointments
-    .filter((entry) => !historyStatuses.has(entry.status))
+  const filteredAppointments = displayData?.appointments
+    .filter((entry) => history ? historyStatuses.has(entry.status) : !historyStatuses.has(entry.status))
     .filter((entry) => activePeriod === "all" || (activePeriod === "past" ? entry.date < today : entry.date >= today))
-    .filter((entry) => (!status || entry.status === status) && (!doctor || entry.doctorId === doctor) && (!type || entry.type === type) && matchesSearch(query, patientName(data?.patients ?? [], entry.patientId), entry.reason ?? "")) ?? [];
+    .filter((entry) => (!status || entry.status === status) && (!doctor || entry.doctorId === doctor) && (!type || entry.type === type) && matchesSearch(query, patientName(displayData?.patients ?? [], entry.patientId), entry.reason ?? "")) ?? [];
   const appointments = filteredAppointments
     .filter((entry) => !day || entry.date === day)
     .sort(activePeriod === "past" ? (first, second) => bySchedule(second, first) : bySchedule);
+  const queueNumbers = new Map<string, number>();
+  const queueCounters = new Map<string, number>();
+  [...(displayData?.appointments ?? [])]
+    .filter((entry) => !["CANCELLED", "ARCHIVED"].includes(entry.status))
+    .sort((first, second) => bySchedule(first, second) || first.id.localeCompare(second.id))
+    .forEach((entry) => {
+      const next = (queueCounters.get(entry.date) ?? 0) + 1;
+      queueCounters.set(entry.date, next);
+      queueNumbers.set(entry.id, next);
+    });
   const [year, month] = monthCursor.split("-").map(Number);
   const monthStart = new Date(Date.UTC(year, month - 1, 1));
   const daysInMonth = new Date(year, month, 0).getDate();
@@ -103,6 +153,11 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
   };
   function changeStatus(appointment: Appointment, nextStatus: string) {
     if (!clinic || !Object.hasOwn(appointmentStatuses, nextStatus)) return;
+    if (appointment.organizationId && appointment.organizationId !== session?.user.organizationId) {
+      setSelectedOrganization(appointment.organizationId);
+      void switchAuthOrganization(apiBase, appointment.organizationId).catch(() => setMessage("Impossible de changer d’établissement."));
+      return;
+    }
     const failure = clinic.save((current) => saveAppointment(current, appointment.id, {
       date: appointment.date, startTime: appointment.startTime, endTime: appointment.endTime, roomId: appointment.roomId,
       patientId: appointment.patientId, doctorId: appointment.doctorId, reason: appointment.reason, type: appointment.type,
@@ -112,16 +167,21 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
 
   return (
     <>
-      <ModuleHeading title={history ? "Historique des rendez-vous" : "Agenda"} description={history ? "Rendez-vous terminés, annulés ou absences." : "Rendez-vous et suivi des arrivées."} action={history ? undefined : { href: `${href}?nouveau=1`, label: "Nouveau rendez-vous" }} />
+      <ModuleHeading title={history ? "Historique des rendez-vous" : "Agenda"} description={history ? "Rendez-vous terminés, annulés ou absences." : "Rendez-vous et suivi des arrivées."} action={history || !canCreateAppointments ? undefined : { href: `${href}?nouveau=1`, label: "Nouveau rendez-vous" }} />
       {clinic?.error && <p className="form-error" role="alert">{t(clinic.error)}</p>}
       {data ? (
         <section className="panel module-panel" aria-label={t("Rendez-vous")}>
-          <div className="module-toolbar agenda-toolbar">
+          <div className={`module-toolbar agenda-toolbar agenda-toolbar-${view}`}>
             {view !== "calendar" && <div className="agenda-filter-section agenda-period-section">
-              <span className="agenda-filter-section-title">Quand ?</span>
+              <div className="agenda-section-heading">
+                <div>
+                  <span className="agenda-filter-section-title">{t("Quand ?")}</span>
+                  <small>{t("Choisissez la fenêtre à consulter")}</small>
+                </div>
+              </div>
               <div className="agenda-filter-row">
-                {view === "list" && <label className="agenda-filter-field"><span>Période</span><SelectMenu className="period-select" ariaLabel="Filtrer par période" value={activePeriod} onChange={(value) => selectPeriod(value as AgendaPeriod)} options={agendaPeriods.map(({ value, label }) => ({ value, label }))} /></label>}
-                <div className="agenda-filter-field"><span>Date précise</span><div className="date-control">
+                {view === "list" && <label className="agenda-filter-field"><span>{t("Période")}</span><SelectMenu className="period-select" ariaLabel={t("Filtrer par période")} value={activePeriod} onChange={(value) => selectPeriod(value as AgendaPeriod)} options={agendaPeriods.map(({ value, label }) => ({ value, label }))} /></label>}
+                <div className="agenda-filter-field"><span>{t("Date précise")}</span><div className="date-control">
                   <button type="button" className="round-button" aria-label="Jour précédent" onClick={() => selectDay(shiftDay(date, -1))}><ChevronLeft size={18} /></button>
                   <input type="date" aria-label="Filtrer par date" value={day ?? ""} onChange={(event) => { const value = event.target.value; if (!value || isClinicDay(value)) selectDay(value || undefined); }} />
                   <button type="button" className="round-button" aria-label="Jour suivant" onClick={() => selectDay(shiftDay(date, 1))}><ChevronRight size={18} /></button>
@@ -129,18 +189,29 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
               </div>
             </div>}
             <div className="agenda-filter-section agenda-criteria-section">
-              <span className="agenda-filter-section-title">Affiner les résultats</span>
-              <div className="agenda-filter-row">
-                {canFilterDoctors && !soleDoctorAdmin && view !== "available" && <label className="agenda-filter-field"><span>Médecin</span><SelectMenu className="filter-select" ariaLabel="Filtrer par médecin" value={doctor} onChange={setDoctor} options={[{ value: "", label: "Tous les médecins" }, ...data.doctors.map((entry) => ({ value: entry.id, label: entry.name }))]} /></label>}
-                <label className="agenda-filter-field"><span>Type de rendez-vous</span><SelectMenu className="filter-select" ariaLabel="Filtrer par type de rendez-vous" value={type} onChange={setType} options={[{ value: "", label: "Tous les types" }, ...Object.entries(appointmentTypes).map(([value, label]) => ({ value, label }))]} /></label>
-                <label className="agenda-filter-field"><span>Statut</span><SelectMenu className="filter-select" ariaLabel="Filtrer par statut" value={status} onChange={setStatus} options={[{ value: "", label: "Tous les statuts" }, ...Object.entries(appointmentStatuses).map(([value, entry]) => ({ value, label: entry.label }))]} /></label>
-                <div className="agenda-filter-field agenda-search-field"><span>Patient ou motif</span><SearchField label="Rechercher un patient ou un motif" value={query} onChange={setQuery} /></div>
-                <button type="button" className="secondary-button agenda-reset-button" onClick={() => { selectPeriod(defaultPeriod); setDoctor(""); setQuery(""); setType(""); setStatus(""); setView("list"); }}><RotateCcw size={15} /> Réinitialiser</button>
+              <div className="agenda-section-heading">
+                <div>
+                  <span className="agenda-filter-section-title">{t("Affiner les résultats")}</span>
+                  <small>{t("Filtrez rapidement les créneaux et les patients")}</small>
+                </div>
+                <span className="agenda-filter-context">{filteredAppointments.length} résultat{filteredAppointments.length > 1 ? "s" : ""}</span>
+              </div>
+              <div className="agenda-filter-row agenda-filter-primary">
+                <label className="agenda-filter-field"><span>{t("Type de rendez-vous")}</span><SelectMenu className="filter-select" ariaLabel={t("Filtrer par type de rendez-vous")} value={type} onChange={setType} options={[{ value: "", label: t("Tous les types") }, ...Object.entries(appointmentTypes).map(([value, label]) => ({ value, label: t(label) }))]} /></label>
+                <label className="agenda-filter-field"><span>{t("Statut")}</span><SelectMenu className="filter-select" ariaLabel={t("Filtrer par statut")} value={status} onChange={setStatus} options={[{ value: "", label: t("Tous les statuts") }, ...Object.entries(appointmentStatuses).map(([value, entry]) => ({ value, label: t(entry.label) }))]} /></label>
+                <div className="agenda-filter-field agenda-search-field"><span>{t("Patient ou motif")}</span><SearchField label={t("Rechercher un patient ou un motif")} value={query} onChange={setQuery} /></div>
+                <button type="button" className="secondary-button agenda-reset-button" onClick={() => { selectPeriod(defaultPeriod); setDoctor(""); setDoctorSearch(""); setQuery(""); setType(""); setStatus(""); setSelectedOrganization(initialOrganization === "all" ? "all" : session?.user.organizationId ?? ""); setView("list"); }}><RotateCcw size={15} /> {t("Réinitialiser")}</button>
               </div>
             </div>
             {view === "calendar" && <div className="view-toggle month-navigation" role="group" aria-label="Navigation du mois"><button type="button" aria-label="Mois précédent" onClick={() => shiftMonth(-1)}><ChevronLeft size={15} /></button><button type="button" aria-label="Mois suivant" onClick={() => shiftMonth(1)}><ChevronRight size={15} /></button></div>}
             <div className="view-toggle" role="group" aria-label="Affichage de l’agenda"><button type="button" title="Liste" aria-label="Afficher la liste" className={view === "list" ? "active" : ""} onClick={() => setView("list")}><List size={17} /></button><button type="button" title="Calendrier" aria-label="Afficher le calendrier" className={view === "calendar" ? "active" : ""} onClick={() => { const calendarDate = day ?? (activePeriod === "past" ? shiftDay(today, -1) : date); setMonthCursor(`${calendarDate.slice(0, 7)}-01`); setView("calendar"); }}><CalendarDays size={16} /></button><button type="button" title="Créneaux disponibles" aria-label="Afficher les créneaux disponibles" className={view === "available" ? "active" : ""} onClick={() => setView("available")}><Clock3 size={17} /></button></div>
           </div>
+          {canFilterDoctors && !singleDoctorOrganization && view !== "available" && <div className="agenda-doctor-search" role="search">
+            <div className="agenda-doctor-search-copy"><UserRound size={17} aria-hidden="true" /><div><strong>{t("Rechercher un médecin")}</strong><small>{t("Choisissez un médecin pour filtrer son agenda")}</small></div></div>
+            <div className="agenda-doctor-search-control"><SearchField label={t("Rechercher un médecin")} value={doctorSearch} onChange={(value) => { setDoctorSearch(value); setDoctor(""); }} /><button type="button" className="secondary-button" onClick={() => { setDoctor(""); setDoctorSearch(""); }}>{t("Tous les médecins")}</button></div>
+            {doctorSearch && <div className="agenda-doctor-suggestions" role="listbox" aria-label={t("Médecins correspondants")}>{doctorMatches.length ? doctorMatches.map((entry) => <button type="button" className={doctor === entry.id ? "active" : ""} key={entry.id} onClick={() => { setDoctor(entry.id); setDoctorSearch(entry.name); }}>{entry.name}</button>) : <span>{t("Aucun médecin correspondant")}</span>}</div>}
+            {selectedDoctorName && !doctorSearch && <span className="agenda-doctor-selected">{t("Médecin sélectionné")}: <b>{selectedDoctorName}</b></span>}
+          </div>}
           {message && <p className="form-notice" role="status">{message}</p>}
           {view === "calendar" && <div className="calendar-month-nav-inline"><button type="button" className="round-button" aria-label={t("Mois précédent")} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{monthStart.toLocaleDateString(language === "en" ? "en-US" : "fr-FR", { month: "long", year: "numeric", timeZone: "UTC" })}</strong><button type="button" className="round-button" aria-label={t("Mois suivant")} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button></div>}
 
@@ -159,24 +230,25 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
             })}</div>
           </section> : <PaginatedTable
             key={`${activePeriod}-${day ?? ""}`}
-            headers={["Date et horaire", "Patient", "Type de rendez-vous", (scopedDoctor || soleDoctorAdmin) ? "Salle" : "Médecin et salle", "Statut", "Actions"]}
+            headers={["N°", "Date et horaire", "Patient", "Type de rendez-vous", (scopedDoctor || soleDoctorAdmin) ? "Salle" : "Médecin et salle", "Statut", ...(!nurseOnly ? ["Actions"] : [])]}
             items={appointments}
             getKey={(appointment) => appointment.id}
             emptyLabel={day ? "Aucun rendez-vous pour cette date et ces filtres." : "Aucun rendez-vous ne correspond à ces filtres."}
             renderRow={(appointment) => <tr key={appointment.id} className={appointment.type === "URGENT" ? "appointment-row-urgent" : undefined}>
+              <td><span className="queue-number" title={t("Numéro de passage")}>#{queueNumbers.get(appointment.id) ?? "—"}</span></td>
               <td className="cell-lines nowrap"><span>{formatDay(appointment.date)}</span><small>{appointment.startTime} – {appointment.endTime}</small><span className={`agenda-date-label ${appointment.date < today ? "past" : appointment.date === today ? "today" : "upcoming"}`}>{t(appointment.date < today ? "Passé" : appointment.date === today ? "Aujourd’hui" : "À venir")}</span></td>
-              <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${appointment.id}`} scroll={false}>{patientName(data.patients, appointment.patientId)}</Link>{appointment.type === "URGENT" && <span className="urgent-badge"><AlertTriangle size={13} aria-hidden="true" />{t("Urgence")}</span>}{appointment.reason && <small>{appointment.reason}</small>}</th>
+              <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${appointment.id}`} scroll={false} onClick={(event) => { if (appointment.organizationId && appointment.organizationId !== session?.user.organizationId) { event.preventDefault(); setSelectedOrganization(appointment.organizationId); void switchAuthOrganization(apiBase, appointment.organizationId); } }}>{patientName(displayData.patients, appointment.patientId)}</Link>{appointment.organizationName && contexts.length > 1 && <small className="agenda-organization-label">{appointment.organizationName}</small>}{appointment.type === "URGENT" && <span className="urgent-badge"><AlertTriangle size={13} aria-hidden="true" />{t("Urgence")}</span>}{appointment.reason && <small>{appointment.reason}</small>}</th>
               <td>{t(appointmentTypes[appointment.type ?? "CONSULTATION"] ?? "Rendez-vous")}</td>
-              <td className="cell-lines">{!(scopedDoctor || soleDoctorAdmin) && <span>{recordName(data.doctors, appointment.doctorId)}</span>}{appointment.roomId && <small>{recordName(data.rooms, appointment.roomId)}</small>}</td>
-              <td><StatusMenu appointment={appointment} onChange={(value) => changeStatus(appointment, value)} /></td>
-              <td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${appointment.id}`} scroll={false} title="Modifier" aria-label="Modifier le rendez-vous"><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label="Archiver le rendez-vous" onClick={() => setMessage("L’archivage des rendez-vous sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td>
+              <td className="cell-lines">{!(scopedDoctor || soleDoctorAdmin) && <span>{recordName(displayData.doctors, appointment.doctorId)}</span>}{appointment.roomId && <small>{recordName(displayData.rooms, appointment.roomId)}</small>}</td>
+              <td>{nurseOnly ? <StatusPill {...appointmentStatuses[appointment.status]} /> : <StatusMenu appointment={appointment} onChange={(value) => changeStatus(appointment, value)} />}</td>
+              {!nurseOnly && <td className="table-actions actions-column"><Link className="table-action icon-action" href={`${href}?fiche=${appointment.id}`} scroll={false} title="Modifier" aria-label="Modifier le rendez-vous"><Pencil size={15} /></Link><button type="button" className="table-action icon-action" title="Archiver" aria-label="Archiver le rendez-vous" onClick={() => setMessage("L’archivage des rendez-vous sera disponible avec le statut d’archivage.")}><Archive size={15} /></button></td>}
             </tr>}
           />}
         </section>
       ) : <LoadingPanel />}
 
       {data && editor && (editor === "nouveau" || selected
-        ? <AppointmentEditor key={editor} appointment={selected} data={data} date={date} initialStartTime={initialStartTime} initialEndTime={initialEndTime} initialDoctor={initialDoctor} />
+        ? <AppointmentEditor key={editor} appointment={selected} data={editorData ?? data} organizations={contexts} initialOrganization={initialOrganization} date={date} initialStartTime={initialStartTime} initialEndTime={initialEndTime} initialDoctor={initialDoctor} />
         : <EditorUnavailable closeHref={href} />)}
     </>
   );
@@ -221,8 +293,8 @@ function AvailableSlotsView({ data, doctor, initialDate }: { data: ClinicData; d
       <div><span className="available-slots-kicker">{t("PLANIFICATION INTELLIGENTE")}</span><h2>{t("Réservez au meilleur moment")}</h2><p>{t("Une vue claire des disponibilités, calculées selon les rendez-vous, les opérations et les salles réellement libres.")}</p></div>
       <div className="available-slots-total"><strong>{slots.length}</strong><span>{t("créneaux trouvés")}</span></div>
     </div>
-    <div className="available-slots-toolbar"><div><strong>{t("Vos critères de recherche")}</strong><p className="form-note">{t("Les rendez-vous actifs et les opérations impliquant le médecin sont automatiquement exclus.")}</p></div><div className="available-slots-controls">{contexts.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Établissement")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Établissement du créneau")} value={selectedOrganization} onChange={setSelectedOrganization} options={[{ value: "", label: t("Tous les établissements"), translateLabel: false }, ...contexts.map((entry) => ({ value: entry.organization.id ?? "", label: entry.organization.name, translateLabel: false }))]} /></div>}{availableDoctors.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Médecin")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Médecin du créneau")} value={selectedDoctor} onChange={setSelectedDoctor} options={[{ value: "", label: t("Tous les médecins"), translateLabel: false }, ...availableDoctors.map((entry) => ({ value: entry.id, label: entry.name, translateLabel: false }))]} /></div>}<div className="available-filter"><span>{t("Durée")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Durée du créneau")} value={duration} onChange={setDuration} options={[{ value: "30", label: "30 min", translateLabel: false }, { value: "45", label: "45 min", translateLabel: false }, { value: "60", label: "1 h", translateLabel: false }, { value: "90", label: "1 h 30", translateLabel: false }]} /></div><div className="available-filter"><span>{t("Horizon")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Horizon de recherche")} value={String(days)} onChange={(value) => setDays(Number(value))} options={[{ value: "7", label: t("7 jours"), translateLabel: false }, { value: "14", label: t("14 jours"), translateLabel: false }, { value: "30", label: t("30 jours"), translateLabel: false }]} /></div></div></div>
-    {!grouped.length ? <EmptyState>{t("Aucun créneau disponible sur cet horizon.")}</EmptyState> : <div className="available-slots-days">{grouped.map(([date, daySlots]) => <section className="available-day" key={date}><div className="available-day-heading"><div className="available-day-date"><span>{formatDay(date, { weekday: "short" })}</span><strong>{formatDay(date, { day: "numeric", month: "long" })}</strong></div><span className="available-day-count">{daySlots.length} {t(daySlots.length > 1 ? "créneaux" : "créneau")}</span></div><div className="available-slot-grid">{daySlots.map((slot) => <article className="available-slot-card" key={`${slot.organizationId}-${slot.date}-${slot.start}-${slot.doctorId}`}><div className="available-slot-time"><Clock3 size={16} aria-hidden="true" /><strong>{slot.start}</strong><span>– {slot.end}</span></div><div className="available-slot-details">{availableDoctors.length > 1 && <span><UserRound size={14} aria-hidden="true" />{slot.doctorName}</span>}{contexts.length > 1 && <span><MapPin size={14} aria-hidden="true" />{slot.organizationName}</span>}<span><MapPin size={14} aria-hidden="true" />{slot.roomName}{slot.additionalRooms.length > 0 && <small className="available-room-count">+{slot.additionalRooms.length} {t(slot.additionalRooms.length === 1 ? "salle disponible" : "salles disponibles")}</small>}</span></div><Link className="available-slot-action" href={`${href}?nouveau=1&jour=${slot.date}&debut=${slot.start}&fin=${slot.end}&medecin=${slot.doctorId}&etablissement=${slot.organizationId}`} onClick={(event) => { if (slot.organizationId !== getAuthSession()?.user.organizationId) { event.preventDefault(); void switchAuthOrganization(apiBase, slot.organizationId); } }}>{t("Réserver")} <ArrowRight size={14} aria-hidden="true" /></Link></article>)}</div></section>)}</div>}
+    <div className="available-slots-toolbar"><div><strong>{t("Vos critères de recherche")}</strong><p className="form-note">{t("Les rendez-vous actifs et les opérations impliquant le médecin sont automatiquement exclus.")}</p></div><div className="available-slots-controls">{contexts.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Établissement")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Établissement du créneau")} value={selectedOrganization} onChange={setSelectedOrganization} options={[{ value: "", label: t("Tous les établissements"), translateLabel: false }, ...contexts.map((entry) => ({ value: entry.organization.id ?? "", label: entry.organization.name, translateLabel: false }))]} /></div>}{data.doctors.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Médecin")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Médecin du créneau")} value={selectedDoctor} onChange={setSelectedDoctor} options={[{ value: "", label: t("Tous les médecins"), translateLabel: false }, ...availableDoctors.map((entry) => ({ value: entry.id, label: entry.name, translateLabel: false }))]} /></div>}<div className="available-filter"><span>{t("Durée")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Durée du créneau")} value={duration} onChange={setDuration} options={[{ value: "30", label: "30 min", translateLabel: false }, { value: "45", label: "45 min", translateLabel: false }, { value: "60", label: "1 h", translateLabel: false }, { value: "90", label: "1 h 30", translateLabel: false }]} /></div><div className="available-filter"><span>{t("Horizon")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Horizon de recherche")} value={String(days)} onChange={(value) => setDays(Number(value))} options={[{ value: "7", label: t("7 jours"), translateLabel: false }, { value: "14", label: t("14 jours"), translateLabel: false }, { value: "30", label: t("30 jours"), translateLabel: false }]} /></div></div></div>
+    {!grouped.length ? <EmptyState>{t("Aucun créneau disponible sur cet horizon.")}</EmptyState> : <div className="available-slots-days">{grouped.map(([date, daySlots], index) => <details className="available-day" key={date} open={index === 0}><summary className="available-day-heading"><div className="available-day-date"><span>{formatDay(date, { weekday: "short" })}</span><strong>{formatDay(date, { day: "numeric", month: "long" })}</strong></div><span className="available-day-count">{daySlots.length} {t(daySlots.length > 1 ? "créneaux" : "créneau")}</span><ChevronDown size={17} aria-hidden="true" /></summary><div className="available-slot-grid">{daySlots.map((slot) => <article className="available-slot-card" key={`${slot.organizationId}-${slot.date}-${slot.start}-${slot.doctorId}`}><div className="available-slot-time"><Clock3 size={16} aria-hidden="true" /><strong>{slot.start}</strong><span>– {slot.end}</span></div><div className="available-slot-details">{availableDoctors.length > 1 && <span><UserRound size={14} aria-hidden="true" />{slot.doctorName}</span>}{contexts.length > 1 && <span><MapPin size={14} aria-hidden="true" />{slot.organizationName}</span>}<span><MapPin size={14} aria-hidden="true" />{slot.roomName}{slot.additionalRooms.length > 0 && <small className="available-room-count">+{slot.additionalRooms.length} {t(slot.additionalRooms.length === 1 ? "salle disponible" : "salles disponibles")}</small>}</span></div><Link className="available-slot-action" href={`${href}?nouveau=1&jour=${slot.date}&debut=${slot.start}&fin=${slot.end}&medecin=${slot.doctorId}&etablissement=${slot.organizationId}`} onClick={(event) => { if (slot.organizationId !== getAuthSession()?.user.organizationId) { event.preventDefault(); void switchAuthOrganization(apiBase, slot.organizationId).then(() => window.location.assign(event.currentTarget.href)); } }}>{t("Réserver")} <ArrowRight size={14} aria-hidden="true" /></Link></article>)}</div></details>)}</div>}
   </section>;
 }
 
@@ -263,16 +335,21 @@ function StatusMenu({ appointment, onChange }: { appointment: Appointment; onCha
   </div>;
 }
 
-export function AppointmentEditor({ appointment, data, date, initialStartTime, initialEndTime, initialDoctor, closeHref = href, onClose }: { appointment?: Appointment; data: ClinicData; date: string; initialStartTime?: string; initialEndTime?: string; initialDoctor?: string; closeHref?: string; onClose?: () => void }) {
+export function AppointmentEditor({ appointment, data, organizations = [], initialOrganization, date, initialStartTime, initialEndTime, initialDoctor, closeHref = href, onClose }: { appointment?: Appointment; data: ClinicData; organizations?: ClinicData[]; initialOrganization?: string; date: string; initialStartTime?: string; initialEndTime?: string; initialDoctor?: string; closeHref?: string; onClose?: () => void }) {
   const { t } = useLanguage();
   const slot = appointment ?? { date, startTime: initialStartTime || "09:00", endTime: initialEndTime || "09:30", roomId: "" };
   const choices = appointment ? appointmentStatusChoices(appointment.status) : [];
-  const readOnly = Boolean(appointment && choices.length === 1);
-  const slotLocked = Boolean(appointment && !canEditAppointmentSlot(appointment.status));
+  const session = getAuthSession();
+  const normalizedRoles = (session?.user.roles ?? []).map((role) => role.toUpperCase());
+  const nurseOnly = Boolean(normalizedRoles.includes("NURSE") && !normalizedRoles.includes("ADMIN") && !session?.user.isPlatformAdmin);
+  const appointmentReadOnly = Boolean(session && !session.user.permissions.some((permission) => permission.toLowerCase() === "appointments:write"));
+  const readOnly = Boolean(appointment && (choices.length === 1 || nurseOnly || appointmentReadOnly));
+  const slotLocked = Boolean(appointment && (!canEditAppointmentSlot(appointment.status) || nurseOnly || appointmentReadOnly));
   const linked = data.consultations.find((entry) => entry.appointmentId === appointment?.id);
   const participantsLocked = slotLocked || Boolean(linked);
-  const session = getAuthSession();
   const isConnectedDoctor = Boolean(session?.user.roles.includes("DOCTOR") && !session.user.roles.includes("ADMIN") && !session.user.isPlatformAdmin && session.user.doctorId);
+  const canChooseOrganization = Boolean(session?.user.roles.includes("DOCTOR") && !session.user.isPlatformAdmin && organizations.length > 1);
+  const selectedOrganizationId = appointment?.organizationId ?? (initialOrganization && initialOrganization !== "all" ? initialOrganization : session?.user.organizationId ?? "");
   const selectedDoctorId = appointment?.doctorId ?? initialDoctor ?? (isConnectedDoctor ? session!.user.doctorId! : data.doctors.length === 1 ? data.doctors[0].id : "");
   const doctorLocked = participantsLocked || isConnectedDoctor || data.doctors.length === 1;
   const availableRooms = data.rooms.filter((room) => room.isActive !== false && !roomBusyForAppointment(room.id, slot.date, slot.startTime, slot.endTime, data, appointment?.id));
@@ -288,19 +365,16 @@ export function AppointmentEditor({ appointment, data, date, initialStartTime, i
         <fieldset className="form-grid" disabled={slotLocked}>
           <PatientField patients={data.patients} value={appointment?.patientId} locked={participantsLocked} />
           {doctorLocked ? <Field label={isConnectedDoctor ? "Médecin connecté" : "Médecin"}><input readOnly value={recordName(data.doctors, selectedDoctorId)} /><input type="hidden" name="doctorId" value={selectedDoctorId} /></Field> : <DoctorField doctors={data.doctors} value={selectedDoctorId} />}
+          {canChooseOrganization && <Field label="Établissement"><SelectMenu name="organizationId" value={selectedOrganizationId} ariaLabel="Établissement" options={organizations.map((entry) => ({ value: entry.organization.id ?? "", label: entry.organization.name, translateLabel: false }))} onChange={(value) => { if (value !== session?.user.organizationId) { void switchAuthOrganization(apiBase, value).then(() => window.location.reload()); } }} /></Field>}
           <ScheduleFields slot={slot} rooms={availableRooms} />
           <Field label="Type de rendez-vous"><SelectMenu name="type" defaultValue={appointment?.type ?? "CONSULTATION"} ariaLabel="Type de rendez-vous" options={Object.entries(appointmentTypes).map(([value, label]) => ({ value, label }))} /></Field>
+          {appointment && <Field label="Statut">{readOnly ? <StatusPill {...appointmentStatuses[appointment.status]} /> : <SelectMenu className="status-select" name="status" defaultValue={appointment.status} ariaLabel="Statut" options={choices.map((status) => ({ value: status, label: appointmentStatuses[status].label }))} />}</Field>}
           <Field label="Motif" wide><input name="reason" defaultValue={appointment?.reason} maxLength={160} /></Field>
         </fieldset>
         {appointment && (
           <div className="form-context">
-            {readOnly ? <StatusPill {...appointmentStatuses[appointment.status]} /> : (
-              <Field label="Statut">
-                <SelectMenu className="status-select" name="status" defaultValue={appointment.status} ariaLabel="Statut" options={choices.map((status) => ({ value: status, label: appointmentStatuses[status].label }))} />
-              </Field>
-            )}
-            {linked ? <Link className="record-link" href={`/consultations?fiche=${linked.id}`}>Ouvrir la consultation</Link>
-              : isAppointmentScheduled(appointment.status) && <Link className="record-link" href={`/consultations?nouveau=1&rendezVous=${appointment.id}`}>Créer la consultation</Link>}
+            {!nurseOnly && appointment.type !== "OPERATION" && (linked ? <Link className="record-link" href={`/consultations?fiche=${linked.id}`}>Ouvrir la consultation</Link>
+              : isAppointmentScheduled(appointment.status) && <Link className="record-link" href={`/consultations?nouveau=1&rendezVous=${appointment.id}`}>Créer la consultation</Link>)}
           </div>
         )}
       </EditorForm>

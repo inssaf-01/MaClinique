@@ -30,6 +30,8 @@ export function savePatient(data: ClinicData, id: string | undefined, input: Omi
     lastName: input.lastName.trim(),
     dateOfBirth: input.dateOfBirth,
     phone: input.phone.trim(),
+    bloodGroup: input.bloodGroup.trim().toUpperCase(),
+    allergies: input.allergies.trim(),
     cin: input.cin.replace(/\s/g, "").toUpperCase(),
     passportCode: input.passportCode.replace(/\s/g, "").toUpperCase(),
   };

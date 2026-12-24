@@ -148,6 +148,7 @@ export class ClinicService {
     const countries = await this.prisma.country.findMany({ where: { OR: [{ isActive: true }, { organizations: { some: { organizationId } } }] }, orderBy: { name: "asc" } });
     const organizationCountries = await (this.prisma as any).organizationCountry.findMany({ where: { organizationId }, include: { country: true }, orderBy: { country: { name: "asc" } } });
     const prescriptionParameters = await this.prisma.parameter.findMany({ where: { organizationId: null, isActive: true, category: { in: ["DOSAGE_UNIT", "PRESCRIPTION_FREQUENCY", "PRESCRIPTION_DURATION"] as any } }, orderBy: [{ category: "asc" }, { sortOrder: "asc" }, { label: "asc" }] });
+    const bloodGroupParameters = await this.prisma.parameter.findMany({ where: { organizationId: null, isActive: true, category: "BLOOD_GROUP" as any }, orderBy: [{ sortOrder: "asc" }, { label: "asc" }] });
     const documentTypeParameters = await this.prisma.parameter.findMany({ where: { organizationId: null, isActive: true, category: "DOCUMENT_TYPE" as any }, orderBy: [{ sortOrder: "asc" }, { label: "asc" }] });
 
     // Un médecin simple ne voit que son périmètre. Un administrateur
@@ -157,18 +158,33 @@ export class ClinicService {
     const activeAppointments = organization.appointments.filter((entry) => !archivedPatientIds.has(entry.patientId));
     const activeConsultations = initialConsultations.filter((entry) => !archivedPatientIds.has(entry.patientId));
     const activeOperations = organization.operations.filter((entry) => !archivedPatientIds.has(entry.patientId));
+    const nurseProfile = user?.roles.includes("NURSE") && !user.isPlatformAdmin && !user.roles.includes("ADMIN")
+      ? await this.prisma.nurse.findUnique({ where: { userId: user.userId }, select: { id: true } })
+      : null;
     const scopedDoctorId = user?.doctorId && !user.isPlatformAdmin && !user.roles.includes("ADMIN") ? user.doctorId : null;
-    const teamOperationIds = scopedDoctorId ? new Set(organization.operations.filter((entry) => entry.team.some((member) => member.doctorId === scopedDoctorId)).map((entry) => entry.id)) : new Set<string>();
-    const teamAppointmentIds = scopedDoctorId ? new Set(organization.operations.filter((entry) => teamOperationIds.has(entry.id) && entry.appointmentId).map((entry) => entry.appointmentId as string)) : new Set<string>();
+    const scopedNurseId = user?.roles.includes("NURSE") && !user.isPlatformAdmin && !user.roles.includes("ADMIN") ? user.nurseId ?? nurseProfile?.id ?? null : null;
+    const assignedPatientIds = scopedDoctorId
+      ? new Set((await this.prisma.patientDoctor.findMany({
+          where: { organizationId, doctorId: scopedDoctorId, statusParameter: { category: "PATIENT_DOCTOR_STATUS", code: "ACTIVE", isActive: true } },
+          select: { patientId: true },
+        })).map((entry) => entry.patientId))
+      : null;
+    const teamOperationIds = scopedDoctorId
+      ? new Set(organization.operations.filter((entry) => entry.team.some((member) => member.doctorId === scopedDoctorId)).map((entry) => entry.id))
+      : scopedNurseId
+        ? new Set(organization.operations.filter((entry) => entry.team.some((member) => member.nurseId === scopedNurseId)).map((entry) => entry.id))
+        : new Set<string>();
+    const teamAppointmentIds = (scopedDoctorId || scopedNurseId) ? new Set(organization.operations.filter((entry) => teamOperationIds.has(entry.id) && entry.appointmentId).map((entry) => entry.appointmentId as string)) : new Set<string>();
     const doctorPatientIds = scopedDoctorId ? new Set([
+      ...(assignedPatientIds ? [...assignedPatientIds] : []),
       ...organization.medicalRecords.filter((record) => record.doctorId === scopedDoctorId).map((record) => record.patientId),
       ...organization.appointments.filter((entry) => entry.doctorId === scopedDoctorId).map((entry) => entry.patientId),
       ...initialConsultations.filter((entry) => entry.doctorId === scopedDoctorId).map((entry) => entry.patientId),
       ...organization.operations.filter((entry) => entry.responsibleDoctorId === scopedDoctorId || teamOperationIds.has(entry.id)).map((entry) => entry.patientId),
-    ]) : null;
-    const visibleRecords = scopedDoctorId ? activeRecords.filter((record) => record.doctorId === scopedDoctorId) : activeRecords;
-    const visibleAppointments = scopedDoctorId ? activeAppointments.filter((entry) => entry.doctorId === scopedDoctorId || teamAppointmentIds.has(entry.id)) : activeAppointments;
-    const visibleConsultations = scopedDoctorId ? activeConsultations.filter((entry) => entry.doctorId === scopedDoctorId) : activeConsultations;
+    ]) : scopedNurseId ? new Set(organization.operations.filter((entry) => teamOperationIds.has(entry.id)).map((entry) => entry.patientId)) : null;
+    const visibleRecords = scopedDoctorId ? activeRecords.filter((record) => record.doctorId === scopedDoctorId) : scopedNurseId ? [] : activeRecords;
+    const visibleAppointments = scopedDoctorId ? activeAppointments.filter((entry) => entry.doctorId === scopedDoctorId || teamAppointmentIds.has(entry.id)) : scopedNurseId ? activeAppointments.filter((entry) => teamAppointmentIds.has(entry.id)) : activeAppointments;
+    const visibleConsultations = scopedDoctorId ? activeConsultations.filter((entry) => entry.doctorId === scopedDoctorId) : scopedNurseId ? [] : activeConsultations;
     const documents = canAccessDocuments(user, organizationId)
       ? await this.prisma.documentReference.findMany({
           where: { organizationId, ...(scopedDoctorId ? { OR: [{ doctorId: scopedDoctorId }, { isPrivate: false }] } : {}) },
@@ -178,12 +194,13 @@ export class ClinicService {
           select: { id: true, consultationId: true, patientId: true, doctorId: true, title: true, type: true, mimeType: true, sizeBytes: true, checksum: true, isPrivate: true, createdAt: true },
         })
       : [];
-    const visibleOperations = scopedDoctorId ? activeOperations.filter((entry) => entry.responsibleDoctorId === scopedDoctorId || teamOperationIds.has(entry.id)) : activeOperations;
+    const visibleOperations = scopedDoctorId ? activeOperations.filter((entry) => entry.responsibleDoctorId === scopedDoctorId || teamOperationIds.has(entry.id)) : scopedNurseId ? activeOperations.filter((entry) => teamOperationIds.has(entry.id)) : activeOperations;
     const visiblePatientIds = new Set([...visibleRecords.map((entry) => entry.patientId), ...visibleAppointments.map((entry) => entry.patientId), ...visibleConsultations.map((entry) => entry.patientId), ...visibleOperations.map((entry) => entry.patientId)]);
     const activePatientLinks = organization.patientLinks.filter((link) => !(link as any).isArchived);
     const visiblePatientLinks = scopedDoctorId ? activePatientLinks.filter(({ patient }) => visiblePatientIds.has(patient.id)) : activePatientLinks;
     const archivedPatientLinks = organization.patientLinks.filter((link) => (link as any).isArchived && (!scopedDoctorId || doctorPatientIds?.has(link.patient.id)));
-    const mapPatient = ({ patient, isArchived }: { patient: any; isArchived: boolean }) => ({ id: patient.id, firstName: patient.firstName, lastName: patient.lastName, dateOfBirth: patient.dateOfBirth?.toISOString().slice(0, 10) ?? "", phone: patient.phone ?? "", cin: decryptField(patient.cin) ?? "", passportCode: decryptField(patient.passportCode) ?? "", isArchived });
+    const restrictedNurse = Boolean(user?.roles.includes("NURSE") && !user.roles.includes("ADMIN") && !user.isPlatformAdmin);
+    const mapPatient = ({ patient, isArchived }: { patient: any; isArchived: boolean }) => ({ id: patient.id, firstName: patient.firstName, lastName: patient.lastName, dateOfBirth: patient.dateOfBirth?.toISOString().slice(0, 10) ?? "", phone: restrictedNurse ? "" : patient.phone ?? "", bloodGroup: decryptField(patient.bloodGroup) ?? "", allergies: decryptField(patient.allergies) ?? "", cin: restrictedNurse ? "" : decryptField(patient.cin) ?? "", passportCode: restrictedNurse ? "" : decryptField(patient.passportCode) ?? "", isArchived });
     // Un médecin reste limité à ses propres dossiers et opérations, mais doit
     // pouvoir identifier ses collègues pour composer l'équipe opératoire.
     const visibleDoctorUsers = doctorUsers;
@@ -195,6 +212,7 @@ export class ClinicService {
       nurses: nurseUsers.map((nurse) => ({ id: nurse.id, name: nurse.user.displayName })),
       medications: medications.map((medication: any) => ({ id: medication.id, name: medication.name, form: medication.form ?? "", strength: medication.strength ?? "", countryId: medication.countryId ?? "", countryName: medication.country?.name ?? "" })),
       prescriptionParameters: prescriptionParameters.map((parameter) => ({ category: parameter.category, code: parameter.code, label: parameter.label, labelEn: (parameter as any).labelEn ?? null })),
+      bloodGroups: bloodGroupParameters.map((parameter) => ({ category: parameter.category, code: parameter.code, label: parameter.label, labelEn: (parameter as any).labelEn ?? null })),
       documentTypes: documentTypeParameters.map((parameter) => ({ code: parameter.code, label: parameter.label, labelEn: (parameter as any).labelEn ?? null })),
       departments: organization.departments.map((department) => ({ id: department.id, name: department.name })),
       rooms: organization.rooms.map((room) => ({ id: room.id, code: room.code || `ROOM-${room.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`, name: room.name, type: room.type, isOperatingRoom: room.isOperatingRoom, isActive: room.isActive })),
@@ -203,7 +221,7 @@ export class ClinicService {
       medicalRecords: visibleRecords.map((record) => ({ id: record.id, patientId: record.patientId, doctorId: record.doctorId })),
       appointments: visibleAppointments.map((appointment) => ({ ...slotFields(appointment.startsAt, appointment.endsAt), id: appointment.id, patientId: appointment.patientId, doctorId: appointment.doctorId, medicalRecordId: appointment.medicalRecordId ?? "", reason: appointment.reason ?? "", status: appointment.status, type: appointment.typeParameter?.code ?? appointment.type, typeParameterId: appointment.typeParameterId ?? "", roomId: appointment.roomId ?? "" })),
       consultations: visibleConsultations.map((consultation: any) => ({ id: consultation.id, patientId: consultation.patientId, doctorId: consultation.doctorId, appointmentId: consultation.appointmentId ?? "", medicalRecordId: consultation.medicalRecordId ?? "", notes: decryptField(consultation.notes) ?? "", diagnosis: decryptField(consultation.diagnosis) ?? "", createdAt: consultation.createdAt.toISOString(), validatedAt: consultation.validatedAt?.toISOString() ?? null, status: consultation.status, prescriptions: (consultation.prescriptions ?? []).map((prescription: any) => ({ id: prescription.id, consultationId: prescription.consultationId, appointmentId: prescription.appointmentId ?? "", validatedAt: prescription.validatedAt?.toISOString() ?? null, note: decryptField(prescription.note) ?? "", items: (prescription.items ?? []).map((item: any) => ({ id: item.id, medicationId: item.medicationId ?? "", medicationName: item.medication?.name ?? decryptField(item.freeText) ?? "", countryId: item.medication?.countryId ?? "", dosage: decryptField(item.dosage) ?? "", frequency: decryptField(item.frequency) ?? "", duration: decryptField(item.duration) ?? "", instructions: decryptField(item.instructions) ?? "", quantity: item.quantity == null ? null : Number(item.quantity) })) })) })),
-      operations: visibleOperations.map((operation) => ({ ...slotFields(operation.scheduledStart, operation.scheduledEnd), id: operation.id, appointmentId: operation.appointmentId ?? "", patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId ?? "", teamIds: operation.team.map((entry) => entry.nurseId ?? entry.doctorId ?? ""), title: decryptField(operation.title) ?? "", indication: decryptField(operation.indication) ?? "", report: decryptField(operation.report) ?? "", status: operation.status, roomId: operation.roomId ?? "" })),
+      operations: visibleOperations.map((operation) => ({ ...slotFields(operation.scheduledStart, operation.scheduledEnd), id: operation.id, appointmentId: operation.appointmentId ?? "", patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId ?? "", teamIds: operation.team.map((entry) => entry.nurseId ?? entry.doctorId ?? ""), title: decryptField(operation.title) ?? "", indication: decryptField(operation.indication) ?? "", report: decryptField(operation.report) ?? "", status: operation.status, roomId: operation.roomId ?? "", accessible: true })),
       inventory: organization.inventoryItems.map((item) => ({ id: item.id, name: item.name, type: item.type, unit: item.unit })),
       stockMovements: stockLots.flatMap((lot) => lot.movements.length ? lot.movements.map((movement) => ({ id: movement.id, itemId: lot.inventoryItemId ?? "", deltaInThousandths: Number(movement.quantity) * (movement.type === "OUTBOUND" || movement.type === "RESERVATION" ? -1000 : 1000), reason: movement.reason ?? "", createdAt: movement.createdAt.toISOString() })) : [{ id: `lot-${lot.id}`, itemId: lot.inventoryItemId ?? "", deltaInThousandths: Number(lot.quantity) * 1000, reason: "Stock initial", createdAt: new Date().toISOString() }]),
       documents: documents.map(({ id, consultationId, patientId, doctorId, title, type, mimeType, sizeBytes, checksum, isPrivate, createdAt }) => ({
@@ -286,6 +304,11 @@ export class ClinicService {
       }
       const defaultCountry = await (tx as any).organizationCountry.findFirst({ where: { organizationId }, orderBy: { createdAt: "asc" }, select: { countryId: true } });
       const defaultCountryId = defaultCountry?.countryId ?? "10000000-0000-4000-8000-000000000001";
+      const patientDoctorActiveStatus = await tx.parameter.findFirst({ where: { category: "PATIENT_DOCTOR_STATUS", code: "ACTIVE", isActive: true, organizationId: null }, select: { id: true } });
+      const linkPatientDoctor = async (patientId: string, doctorId: string) => {
+        if (!patientDoctorActiveStatus || !doctorId) return;
+        await tx.patientDoctor.upsert({ where: { patientId_organizationId_doctorId: { patientId, organizationId, doctorId } }, update: { statusParameterId: patientDoctorActiveStatus.id }, create: { patientId, organizationId, doctorId, statusParameterId: patientDoctorActiveStatus.id } });
+      };
       for (const medication of data.medications ?? []) {
         const name = String(medication.name ?? "").trim();
         if (!name) continue;
@@ -301,8 +324,12 @@ export class ClinicService {
         await tx.room.upsert({ where: { id: room.id }, update: { code, name: room.name, type: room.type || (room.isOperatingRoom ? "OPERATION" : "CONSULTATION"), isOperatingRoom: Boolean(room.isOperatingRoom), isActive: room.isActive !== false }, create: { id: room.id, organizationId, code, name: room.name, type: room.type || (room.isOperatingRoom ? "OPERATION" : "CONSULTATION"), isOperatingRoom: Boolean(room.isOperatingRoom), isActive: room.isActive !== false } });
       }
       for (const patient of data.patients ?? []) {
-        const saved = await tx.patient.upsert({ where: { id: patient.id }, update: { firstName: patient.firstName, lastName: patient.lastName, cin: encryptField(patient.cin || null), cinHash: hashField(patient.cin), passportCode: encryptField(patient.passportCode || null), passportCodeHash: hashField(patient.passportCode), phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null }, create: { id: patient.id, firstName: patient.firstName, lastName: patient.lastName, cin: encryptField(patient.cin || null), cinHash: hashField(patient.cin), passportCode: encryptField(patient.passportCode || null), passportCodeHash: hashField(patient.passportCode), phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null } });
-        await tx.patientOrganization.upsert({ where: { patientId_organizationId: { patientId: saved.id, organizationId } }, update: {}, create: { patientId: saved.id, organizationId } });
+        const requestedBloodGroup = String(patient.bloodGroup ?? "").trim();
+        const bloodGroupParameter = requestedBloodGroup ? await tx.parameter.findFirst({ where: { category: "BLOOD_GROUP", isActive: true, organizationId: null, OR: [{ code: requestedBloodGroup }, { label: requestedBloodGroup }] }, select: { label: true } }) : null;
+        if (requestedBloodGroup && !bloodGroupParameter) throw new BadRequestException("Groupe sanguin invalide. Sélectionnez une valeur du référentiel.");
+        const bloodGroup = bloodGroupParameter?.label ?? "";
+        const saved = await tx.patient.upsert({ where: { id: patient.id }, update: { firstName: patient.firstName, lastName: patient.lastName, cin: encryptField(patient.cin || null), cinHash: hashField(patient.cin), passportCode: encryptField(patient.passportCode || null), passportCodeHash: hashField(patient.passportCode), phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null, bloodGroup: encryptField(bloodGroup || null), allergies: encryptField(patient.allergies || null) }, create: { id: patient.id, firstName: patient.firstName, lastName: patient.lastName, cin: encryptField(patient.cin || null), cinHash: hashField(patient.cin), passportCode: encryptField(patient.passportCode || null), passportCodeHash: hashField(patient.passportCode), phone: patient.phone || null, dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth) : null, bloodGroup: encryptField(bloodGroup || null), allergies: encryptField(patient.allergies || null) } });
+        await tx.patientOrganization.upsert({ where: { patientId_organizationId: { patientId: saved.id, organizationId } }, update: { cinHash: hashField(patient.cin), passportCodeHash: hashField(patient.passportCode) }, create: { patientId: saved.id, organizationId, cinHash: hashField(patient.cin), passportCodeHash: hashField(patient.passportCode) } });
       }
       for (const appointment of data.appointments ?? []) {
         const startsAt = clinicDateTime(appointment.date, appointment.startTime);
@@ -317,6 +344,7 @@ export class ClinicService {
           await assertPortalAppointmentAvailable(tx, { doctorIds: [appointment.doctorId], patientId: appointment.patientId, startsAt, endsAt, excludeAppointmentId: appointment.id });
         }
         const medicalRecord = await tx.medicalRecord.upsert({ where: { organizationId_patientId_doctorId: { organizationId, patientId: appointment.patientId, doctorId: appointment.doctorId } }, update: {}, create: { organizationId, patientId: appointment.patientId, doctorId: appointment.doctorId } });
+        await linkPatientDoctor(appointment.patientId, appointment.doctorId);
         const appointmentCode = appointment.type || "CONSULTATION";
         const typeParameter = await tx.parameter.findFirst({ where: { category: "APPOINTMENT_TYPE", code: appointmentCode, isActive: true, OR: [{ organizationId }, { organizationId: null }] }, orderBy: { organizationId: "desc" } });
         if (!typeParameter) throw new NotFoundException(`Type de rendez-vous introuvable: ${appointmentCode}`);
@@ -325,6 +353,7 @@ export class ClinicService {
       }
       for (const consultation of data.consultations ?? []) {
         const medicalRecord = await tx.medicalRecord.upsert({ where: { organizationId_patientId_doctorId: { organizationId, patientId: consultation.patientId, doctorId: consultation.doctorId } }, update: {}, create: { organizationId, patientId: consultation.patientId, doctorId: consultation.doctorId } });
+        await linkPatientDoctor(consultation.patientId, consultation.doctorId);
         await tx.consultation.upsert({ where: { id: consultation.id, organizationId, doctorId: scopedDoctorId }, update: { patientId: consultation.patientId, doctorId: consultation.doctorId, medicalRecordId: medicalRecord.id, appointmentId: consultation.appointmentId || null, notes: encryptField(consultation.notes || null), diagnosis: encryptField(consultation.diagnosis || null), validatedAt: consultation.validatedAt ? new Date(consultation.validatedAt) : null, status: consultation.validatedAt ? "VALIDATED" : "DRAFT" }, create: { id: consultation.id, organizationId, patientId: consultation.patientId, doctorId: consultation.doctorId, medicalRecordId: medicalRecord.id, appointmentId: consultation.appointmentId || null, notes: encryptField(consultation.notes || null), diagnosis: encryptField(consultation.diagnosis || null), validatedAt: consultation.validatedAt ? new Date(consultation.validatedAt) : null, status: consultation.validatedAt ? "VALIDATED" : "DRAFT" } });
         for (const prescription of consultation.prescriptions ?? []) {
           await (tx.prescription as any).upsert({ where: { id: prescription.id }, update: { consultationId: consultation.id, appointmentId: prescription.appointmentId || null, validatedAt: prescription.validatedAt ? new Date(prescription.validatedAt) : null, note: encryptField(prescription.note || null) }, create: { id: prescription.id, consultationId: consultation.id, appointmentId: prescription.appointmentId || null, validatedAt: prescription.validatedAt ? new Date(prescription.validatedAt) : null, note: encryptField(prescription.note || null) } });
@@ -348,11 +377,13 @@ export class ClinicService {
         }
         const fields = { appointmentId: operation.appointmentId || null, patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId || null, roomId: operation.roomId || null, title: encryptField(operation.title) ?? "", indication: encryptField(operation.indication || null), scheduledStart, scheduledEnd, status: operation.status, report: encryptField(operation.report || null) };
         await tx.operation.upsert({ where: { id: operation.id, organizationId }, update: fields, create: { id: operation.id, organizationId, ...fields } });
+        await linkPatientDoctor(operation.patientId, operation.responsibleDoctorId);
         await tx.operationTeam.deleteMany({ where: { operationId: operation.id } });
         for (const personId of teamIds) {
           const doctor = await tx.doctor.findUnique({ where: { id: personId }, select: { id: true } });
           if (doctor) {
             await tx.operationTeam.create({ data: { operationId: operation.id, doctorId: doctor.id, role: "ASSISTANT" } });
+            await linkPatientDoctor(operation.patientId, doctor.id);
             continue;
           }
           const nurse = await tx.nurse.findUnique({ where: { id: personId }, select: { id: true } });

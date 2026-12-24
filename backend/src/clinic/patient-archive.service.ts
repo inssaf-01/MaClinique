@@ -77,6 +77,8 @@ export class PatientArchiveService implements OnModuleInit, OnModuleDestroy {
       await tx.appointment.deleteMany({ where: { patientId, organizationId } });
       await tx.medicalRecord.deleteMany({ where: { patientId, organizationId } });
       await tx.patientOrganization.update({ where: { patientId_organizationId: { patientId, organizationId } }, data: { isArchived: true } });
+      const archivedStatus = await tx.parameter.findFirst({ where: { category: "PATIENT_DOCTOR_STATUS", code: "ARCHIVED", organizationId: null }, select: { id: true } });
+      if (archivedStatus) await tx.patientDoctor.updateMany({ where: { patientId, organizationId }, data: { statusParameterId: archivedStatus.id } });
       return archive;
     });
   }
@@ -109,6 +111,8 @@ export class PatientArchiveService implements OnModuleInit, OnModuleDestroy {
           await tx.patientArchive.delete({ where: { id: archive.id } });
         }
         await tx.patientOrganization.update({ where: { patientId_organizationId: { patientId, organizationId } }, data: { isArchived: false } });
+        const activeStatus = await tx.parameter.findFirst({ where: { category: "PATIENT_DOCTOR_STATUS", code: "ACTIVE", organizationId: null }, select: { id: true } });
+        if (activeStatus) await tx.patientDoctor.updateMany({ where: { patientId, organizationId }, data: { statusParameterId: activeStatus.id } });
       });
       restored++;
     }
@@ -174,6 +178,8 @@ export class PatientArchiveService implements OnModuleInit, OnModuleDestroy {
           await tx.operationArchive.deleteMany({ where: { id: { in: operations.map(row => row.id) } } });
           await tx.patientArchiveData.deleteMany({ where: { id: { in: related.map(row => row.id) } } });
           await tx.patientOrganization.update({ where: { patientId_organizationId: { patientId, organizationId } }, data: { isArchived: false } });
+          const activeStatus = await tx.parameter.findFirst({ where: { category: "PATIENT_DOCTOR_STATUS", code: "ACTIVE", organizationId: null }, select: { id: true } });
+          if (activeStatus) await tx.patientDoctor.updateMany({ where: { patientId, organizationId }, data: { statusParameterId: activeStatus.id } });
         });
         restored++;
       }

@@ -3,7 +3,7 @@
 import { Archive, ArchiveRestore, Building2, Eye, EyeOff, Globe2, KeyRound, Link2, Pencil, ShieldCheck, UserPlus, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import { authenticatedFetch, getAuthSession, type AuthSession } from "../auth-client";
 import { Field, PaginatedTable, SelectMenu } from "../shared/components";
 import { useLanguage } from "../i18n";
@@ -29,7 +29,7 @@ const serviceOptions = [{ value: "", label: "Sélectionner un service" },
   ...["Médecine générale", "Cardiologie", "Pédiatrie", "Chirurgie", "Urgences", "Radiologie", "Anesthésie-réanimation", "Soins infirmiers"].map((value) => ({ value, label: value })),
 ];
 type Section = "users" | "permissions" | "departments" | "organizations" | "countries";
-type Modal = "user" | "organization" | "organizationCountries" | "affiliation" | "archiveMembership" | "permission" | "role" | "department" | "attachDepartment" | "country" | "state" | null;
+type Modal = "user" | "organization" | "organizationCountries" | "affiliation" | "archiveMembership" | "permission" | "role" | "department" | "editDepartment" | "attachDepartment" | "country" | "state" | null;
 type UserRow = { id: string; name: string; email: string; role: string; organizationId: string | null; organizationName: string; professionalId: string | null; specialty: string | null; active: boolean };
 type PatientLink = { id: string; firstName: string; lastName: string; cin: string | null; passportCode: string | null; linked: boolean; isArchived: boolean };
 type UserAccount = { id: string; name: string; email: string; memberships: UserRow[] };
@@ -67,7 +67,7 @@ function groupUsers(rows: UserRow[]): UserAccount[] {
 
 const permissionLabels: Record<string, string> = { "organization:settings": "Paramètres établissement", "patients:read": "Patients — lecture", "patients:write": "Patients — modification", "prescriptions:read": "Ordonnances — lecture", "prescriptions:write": "Ordonnances — modification", "staff:read": "Professionnels — lecture", "staff:write": "Professionnels — modification", "stock:read": "Stocks — lecture", "stock:write": "Stocks — modification", "operations:read": "Opérations — lecture", "operations:write": "Opérations — modification", "consultations:read": "Consultations — lecture", "consultations:write": "Consultations — modification", "appointments:read": "Rendez-vous — lecture", "appointments:write": "Rendez-vous — modification" };
 
-export default function AdminPage() {
+function AdminPageContent() {
   const { t, language } = useLanguage();
   const searchParams = useSearchParams();
   const [session, setSession] = useState<AuthSession | null>(null);
@@ -81,6 +81,7 @@ export default function AdminPage() {
   const [departmentOrganizationFilter, setDepartmentOrganizationFilter] = useState("");
   const [selectedDepartmentOrganization, setSelectedDepartmentOrganization] = useState("");
   const [newDepartmentName, setNewDepartmentName] = useState("");
+  const [editingDepartment, setEditingDepartment] = useState<DepartmentRow | null>(null);
   const [newDepartmentOrganizations, setNewDepartmentOrganizations] = useState<string[]>([]);
   const [attachDepartment, setAttachDepartment] = useState<DepartmentRow | null>(null);
   const [attachOrganizations, setAttachOrganizations] = useState<string[]>([]);
@@ -313,7 +314,14 @@ export default function AdminPage() {
     event.preventDefault();
     if (!newDepartmentName.trim() || !newDepartmentOrganizations.length) return;
     setSubmitting(true); setFormError(undefined);
-    try { const response = await authenticatedFetch(apiBase, "/admin/departments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: newDepartmentName.trim(), organizationIds: newDepartmentOrganizations }) }); if (!response.ok) { setFormError(t("L’opération a échoué.")); return; } setMessage(t("Département créé.")); openModal(null); setNewDepartmentName(""); setNewDepartmentOrganizations([]); setDataVersion((version) => version + 1); } catch { setFormError(t("L’opération a échoué.")); } finally { setSubmitting(false); }
+    try { const response = await authenticatedFetch(apiBase, editingDepartment ? `/admin/departments/${editingDepartment.id}` : "/admin/departments", { method: editingDepartment ? "PUT" : "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: newDepartmentName.trim(), organizationIds: newDepartmentOrganizations }) }); if (!response.ok) { setFormError(t("L’opération a échoué.")); return; } setMessage(t(editingDepartment ? "Département modifié." : "Département créé.")); openModal(null); setNewDepartmentName(""); setNewDepartmentOrganizations([]); setEditingDepartment(null); setDataVersion((version) => version + 1); } catch { setFormError(t("L’opération a échoué.")); } finally { setSubmitting(false); }
+  }
+
+  async function deleteDepartment(department: DepartmentRow) {
+    if (!window.confirm(`${t("Supprimer le département")} « ${department.name} » ?`)) return;
+    const response = await authenticatedFetch(apiBase, `/admin/departments/${department.id}`, { method: "DELETE" });
+    if (!response.ok) { setMessage(t("L’opération a échoué.")); return; }
+    setMessage(t("Département supprimé.")); setDataVersion((version) => version + 1);
   }
 
   async function attachExistingDepartment(event: FormEvent<HTMLFormElement>) {
@@ -439,14 +447,14 @@ export default function AdminPage() {
         ]} />}
         <SelectMenu className="admin-filter-select" ariaLabel="Filtrer par état" value={filterState} onChange={setFilterState} options={session.user.isPlatformAdmin ? [...stateOptions, { value: "inactive", label: "Sans accès actif" }] : stateOptions} />
       </div>
-      <PaginatedTable headers={["Nom", "E-mail", "Rôle", "Spécialité médicale", "Établissement", "État"]}
+      <PaginatedTable headers={["Nom", "E-mail", "Rôle", "Spécialité médicale", ...(session.user.isPlatformAdmin ? ["Organisation"] : []), "État"]}
         rows={visibleUsers.map((user) => [
           user.name,
           user.email,
           [...new Set(user.memberships.filter((membership) => membership.active).map((membership) => membership.role))].join(" · ")
             || [...new Set(user.memberships.map((membership) => membership.role))].join(" · ") || "—",
           user.memberships.find((membership) => membership.role === "DOCTOR" && membership.active)?.specialty ?? "—",
-          [...new Map(user.memberships.map((membership) => [membership.organizationId, membership.organizationName])).values()].join(" · ") || "—",
+          ...(session.user.isPlatformAdmin ? [[...new Map(user.memberships.map((membership) => [membership.organizationId, membership.organizationName])).values()].join(" · ") || "—"] : []),
           filterState === "inactive" ? t("Sans accès actif") : user.memberships.some((membership) => membership.active) ? "Actif" : "Inactif",
         ])}
         actions={(index) => {
@@ -704,8 +712,8 @@ export default function AdminPage() {
         <button className="primary-button" disabled={submitting}>{t(stateTarget.isActive ? "Archiver" : "Restaurer")}</button>
       </form>
     </Modal>}
-    {modal === "department" && <Modal title="Ajouter un département" close={() => openModal(null)}><form className="settings-form" onSubmit={createDepartment}><Field label="Nom du département"><input value={newDepartmentName} onChange={(event) => setNewDepartmentName(event.target.value)} required maxLength={120} autoFocus /></Field><fieldset className="role-permission-box"><legend>{t("Organisations rattachées")}</legend><div className="department-org-options">{organizations.filter((organization) => session.user.isPlatformAdmin || organization.id === session.user.organizationId).map((organization) => <label key={organization.id}><input type="checkbox" checked={newDepartmentOrganizations.includes(organization.id)} onChange={() => setNewDepartmentOrganizations((current) => current.includes(organization.id) ? current.filter((id) => id !== organization.id) : [...current, organization.id])} disabled={!session.user.isPlatformAdmin} /><span>{organization.name}</span></label>)}</div></fieldset>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="role-creation-actions"><button type="button" className="secondary-button" onClick={() => openModal(null)}>{t("Annuler")}</button><button className="primary-button" disabled={submitting || !newDepartmentName.trim() || !newDepartmentOrganizations.length}>{t("Créer le département")}</button></div></form></Modal>}
-    {section === "departments" && <section className="panel department-organization-view"><div className="panel-heading"><div><h2>{t("Organisations")}</h2><p className="form-note">{t("Sélectionnez une organisation pour gérer ses départements.")}</p></div><button className="primary-button" onClick={() => { setNewDepartmentName(""); setNewDepartmentOrganizations([]); openModal("department"); }}>{t("Ajouter un département")}</button></div><div className="organization-card-grid">{organizations.filter((organization) => session.user.isPlatformAdmin || organization.id === session.user.organizationId).map((organization) => { const organizationDepartments = departments.filter((department) => (department.organizationLinks ?? []).some((link) => link.organization.id === organization.id)); return <article className="organization-department-card" key={organization.id}><header><Building2 size={19} /><div><h3>{organization.name}</h3><small>{organizationDepartments.length} {t("département(s)")}</small></div></header><div className="organization-department-list">{organizationDepartments.map((department) => <button type="button" key={department.id} onClick={() => { setAttachDepartment(department); setAttachOrganizations((department.organizationLinks ?? []).map((link) => link.organization.id)); openModal("attachDepartment"); }}>{department.name}<span>›</span></button>)}{!organizationDepartments.length && <p className="form-note">{t("Aucun département enregistré.")}</p>}</div></article>; })}</div></section>}
+    {(modal === "department" || modal === "editDepartment") && <Modal title={editingDepartment ? "Modifier un département" : "Ajouter un département"} close={() => { openModal(null); setEditingDepartment(null); }}><form className="settings-form" onSubmit={createDepartment}><Field label="Nom du département"><input value={newDepartmentName} onChange={(event) => setNewDepartmentName(event.target.value)} required maxLength={120} autoFocus /></Field><fieldset className="role-permission-box"><legend>{t("Organisations rattachées")}</legend><div className="department-org-options">{organizations.filter((organization) => session.user.isPlatformAdmin || organization.id === session.user.organizationId).map((organization) => <label key={organization.id}><input type="checkbox" checked={newDepartmentOrganizations.includes(organization.id)} onChange={() => setNewDepartmentOrganizations((current) => current.includes(organization.id) ? current.filter((id) => id !== organization.id) : [...current, organization.id])} disabled={!session.user.isPlatformAdmin} /><span>{organization.name}</span></label>)}</div></fieldset>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="role-creation-actions"><button type="button" className="secondary-button" onClick={() => { openModal(null); setEditingDepartment(null); }}>{t("Annuler")}</button><button className="primary-button" disabled={submitting || !newDepartmentName.trim() || !newDepartmentOrganizations.length}>{t(editingDepartment ? "Enregistrer" : "Créer le département")}</button></div></form></Modal>}
+    {section === "departments" && <section className="panel department-organization-view"><div className="panel-heading"><div><h2>{t("Organisations")}</h2><p className="form-note">{t("Sélectionnez une organisation pour gérer ses départements.")}</p></div><button className="primary-button" onClick={() => { setEditingDepartment(null); setNewDepartmentName(""); setNewDepartmentOrganizations([]); openModal("department"); }}>{t("Ajouter un département")}</button></div><div className="organization-card-grid">{organizations.filter((organization) => session.user.isPlatformAdmin || organization.id === session.user.organizationId).map((organization) => { const organizationDepartments = departments.filter((department) => (department.organizationLinks ?? []).some((link) => link.organization.id === organization.id)); return <article className="organization-department-card" key={organization.id}><header><Building2 size={19} /><div><h3>{organization.name}</h3><small>{organizationDepartments.length} {t("département(s)")}</small></div></header><div className="organization-department-list">{organizationDepartments.map((department) => <div className="department-admin-row" key={department.id}><button type="button" onClick={() => { setAttachDepartment(department); setAttachOrganizations((department.organizationLinks ?? []).map((link) => link.organization.id)); openModal("attachDepartment"); }}>{department.name}<span>›</span></button><button type="button" className="table-action icon-action" onClick={() => { setEditingDepartment(department); setNewDepartmentName(department.name); setNewDepartmentOrganizations((department.organizationLinks ?? []).map((link) => link.organization.id)); openModal("editDepartment"); }} aria-label="Modifier">✎</button><button type="button" className="table-action icon-action" onClick={() => void deleteDepartment(department)} aria-label="Supprimer">×</button></div>)}{!organizationDepartments.length && <p className="form-note">{t("Aucun département enregistré.")}</p>}</div></article>; })}</div></section>}
     {section === "permissions" && <>
       <section className="panel permissions-panel">
         <h2><ShieldCheck size={18} /> {t("Affecter les privilèges")}</h2>
@@ -736,6 +744,10 @@ export default function AdminPage() {
     </>}
     {modal === "attachDepartment" && attachDepartment && <Modal title="Rattacher un département" close={() => openModal(null)}><form className="settings-form" onSubmit={attachExistingDepartment}><p className="form-note"><strong>{attachDepartment.name}</strong></p><fieldset className="role-permission-box"><legend>{t("Organisations")}</legend><div className="department-org-options">{organizations.map((organization) => <label key={organization.id}><input type="checkbox" checked={attachOrganizations.includes(organization.id)} onChange={() => setAttachOrganizations((current) => current.includes(organization.id) ? current.filter((id) => id !== organization.id) : [...current, organization.id])} disabled={!session.user.isPlatformAdmin && organization.id !== session.user.organizationId} /><span>{organization.name}</span></label>)}</div></fieldset><button className="primary-button" disabled={submitting || !attachOrganizations.length}>{t("Enregistrer le rattachement")}</button></form></Modal>}
   </>;
+}
+
+export default function AdminPage() {
+  return <Suspense fallback={null}><AdminPageContent /></Suspense>;
 }
 
 function StateButton({ active, onClick }: { active: boolean; onClick: () => void }) {

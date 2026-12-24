@@ -30,6 +30,8 @@ a { color: inherit; text-decoration: none; }
 .organization-picker .organization-select .shared-select-trigger { min-height: 38px; padding: 9px 10px; border: 1px solid #d7e6eb; border-radius: 10px; color: #21445c; background: #fff; box-shadow: 0 3px 10px #061b2b12; font-size: 12px; }
 .organization-picker .organization-select .shared-select-trigger:hover, .organization-picker .organization-select .shared-select-trigger[aria-expanded="true"] { border-color: #72d8ce; box-shadow: 0 0 0 3px #72d8ce26; }
 .organization-picker .organization-select .shared-select-menu { top: calc(100% + 7px); right: -1px; left: -1px; max-height: 190px; border-color: #d6e5eb; border-radius: 10px; }
+.department-admin-row { display: flex; align-items: center; gap: 6px; }
+.department-admin-row > button:first-child { flex: 1; }
 .organization-picker-error { color: #ffb4b4; font-size: 10px; line-height: 1.35; }
 .sidebar-backdrop { display: none; }
 .page-content { min-height: 0; }
@@ -128,22 +130,48 @@ html.dark-mode .quick-access-card:hover { background: #214656; }
 .module-heading .subheading { max-width: 65ch; }
 .module-heading { gap: 16px; }
 .module-panel { padding: 0; }
+.nurse-readonly-panel .table-actions { display: none; }
+.nurse-readonly-panel .status-menu-trigger { pointer-events: none; cursor: default; opacity: .72; }
+.operation-row-restricted { background: #f3f5f7; color: #8a98a3; }
+.operation-row-restricted .operation-restricted-label { color: #7b8994; font-weight: 600; }
+.operation-row-restricted small { color: #9aa6af; }
+.nurse-patient-table { overflow-x: auto; }
+.nurse-patient-table .module-table { min-width: 760px; table-layout: fixed; }
+.nurse-patient-table .module-table th:nth-child(1) { width: 24%; }
+.nurse-patient-table .module-table th:nth-child(2) { width: 17%; }
+.nurse-patient-table .module-table th:nth-child(3) { width: 10%; }
+.nurse-patient-table .module-table th:nth-child(4) { width: 15%; }
+.nurse-patient-table .module-table th:nth-child(5) { width: 34%; }
+.nurse-patient-table .module-table td, .nurse-patient-table .module-table th { white-space: normal; overflow-wrap: anywhere; }
+.nurse-patient-table .module-table thead th { text-align: left; }
 .module-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 20px; }
-.agenda-toolbar { align-items: flex-start; gap: 16px; }
-.agenda-filter-section { display: grid; gap: 8px; padding: 12px; border: 1px solid #e0e9ee; border-radius: 12px; background: #f8fbfc; }
-.agenda-period-section { flex: 0 0 390px; min-width: 390px; }
-.agenda-criteria-section { flex: 1 1 700px; min-width: 620px; }
+.agenda-toolbar { display: grid; grid-template-columns: minmax(285px, 330px) minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 10px; border: 1px solid #dce8ee; border-radius: 14px; background: #f6fafb; }
+.agenda-toolbar-calendar { grid-template-columns: minmax(0, 1fr) auto; }
+.agenda-toolbar-calendar .agenda-criteria-section { grid-column: 1; }
+.agenda-filter-section { display: grid; gap: 7px; min-width: 0; padding: 9px 10px; border: 1px solid #dce8ee; border-radius: 11px; background: #fff; }
+.agenda-period-section { min-width: 0; align-self: start; }
+.agenda-criteria-section { min-width: 0; }
+.agenda-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
+.agenda-section-heading > div { display: grid; gap: 3px; }
+.agenda-section-heading small { display: none; color: #718494; font-size: 10px; font-weight: 500; }
+.agenda-filter-context { flex: 0 0 auto; padding: 4px 8px; border-radius: 999px; color: #087a76; background: #e4f6f2; font-size: 10px; font-weight: 750; white-space: nowrap; }
 .agenda-filter-section-title { color: #173852; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .agenda-filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .agenda-filter-field { display: grid; gap: 5px; min-width: 165px; color: #526a7e; font-size: 11px; font-weight: 700; }
+.agenda-filter-section .shared-select-trigger { min-height: 34px; padding: 7px 10px; font-size: 12px; }
+.agenda-filter-section .search-field input { min-height: 34px; padding-top: 7px; padding-bottom: 7px; font-size: 12px; }
 .agenda-filter-field > span { line-height: 1.2; }
 .agenda-filter-field .filter-select { width: 160px; min-width: 160px; }
 .agenda-search-field { flex: 1 1 240px; min-width: 210px; }
 .agenda-search-field .search-field { width: 100%; }
 .agenda-search-field .search-field input { width: 100%; box-sizing: border-box; }
-.agenda-toolbar > .view-toggle { flex: 0 0 auto; align-self: stretch; }
-.agenda-criteria-section .agenda-filter-row { flex-wrap: nowrap; }
-.agenda-criteria-section .agenda-reset-button { flex: 0 0 auto; }
+.agenda-toolbar > .view-toggle { align-self: center; margin: 0; }
+.agenda-criteria-section .agenda-filter-primary { display: grid; grid-template-columns: minmax(145px, 1fr) minmax(145px, 1fr) minmax(240px, 1.45fr) auto; align-items: end; }
+.agenda-criteria-section .agenda-filter-primary .agenda-filter-field { min-width: 0; }
+.agenda-criteria-section .agenda-filter-primary .agenda-search-field { min-width: 220px; }
+.agenda-criteria-section .agenda-filter-primary .agenda-reset-button { align-self: end; }
+.agenda-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; padding-top: 11px; border-top: 1px solid #e3edf1; }
+.agenda-criteria-section .agenda-reset-button { flex: 0 0 auto; white-space: nowrap; }
 .module-toolbar select { width: auto; max-width: 100%; }
 .module-toolbar .filter-select { width: 190px; min-width: 190px; padding-right: 32px; }
 .module-toolbar .compact-field { display: grid; flex: 0 0 190px; width: 190px; gap: 4px; color: #526a7e; font-size: 12px; font-weight: 700; }
@@ -161,10 +189,24 @@ html.dark-mode .quick-access-card:hover { background: #214656; }
 .agenda-date-label.today { color: #096763; background: #d5f2ec; }
 .agenda-date-label.upcoming { color: #2a5f9c; background: #e5effd; }
 .agenda-toolbar .date-control { order: 0; }
-.agenda-toolbar .search-field { order: 2; flex: 1 1 300px; max-width: 420px; }
-.agenda-toolbar .filter-select { order: 3; }
-.agenda-toolbar .agenda-reset-button { order: 4; white-space: nowrap; }
-.agenda-toolbar .view-toggle { order: 5; }
+.agenda-criteria-section .agenda-filter-field, .agenda-criteria-section .filter-select, .agenda-criteria-section .search-field { width: 100%; min-width: 0; max-width: none; }
+.agenda-criteria-section .agenda-search-field { min-width: 0; }
+.agenda-doctor-search { position: relative; display: grid; grid-template-columns: minmax(220px, .8fr) minmax(360px, 1.6fr) auto; align-items: center; gap: 12px; margin: 7px 10px 10px; padding: 7px 10px; border: 1px solid #cfe8e5; border-radius: 10px; background: #f0faf8; }
+.agenda-doctor-search-copy { display: flex; align-items: center; gap: 9px; color: #087a76; }
+.agenda-doctor-search-copy > div { display: grid; gap: 2px; }
+.agenda-doctor-search-copy strong { color: #173852; font-size: 12px; }
+.agenda-doctor-search-copy small { color: #718494; font-size: 10px; }
+.agenda-doctor-search-control { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.agenda-doctor-search-control .search-field { flex: 1 1 auto; min-width: 0; }
+.agenda-doctor-search-control .search-field input { width: 100%; box-sizing: border-box; min-height: 34px; padding: 7px 10px 7px 32px; border: 1px solid #cbdde5; border-radius: 9px; background: #fff; color: #173852; font: inherit; font-size: 12px; }
+.agenda-doctor-search-control .secondary-button { min-height: 36px; padding: 8px 10px; white-space: nowrap; }
+.agenda-doctor-suggestions { position: absolute; z-index: 3; top: calc(100% - 4px); left: calc(33.33% + 7px); display: flex; flex-wrap: wrap; gap: 5px; max-width: 52%; padding: 7px; border: 1px solid #cfe0e7; border-radius: 9px; background: #fff; box-shadow: 0 10px 25px #1738521c; }
+.agenda-doctor-suggestions button { border: 1px solid #d7e7ed; border-radius: 999px; padding: 6px 10px; background: #f8fbfc; color: #24455d; font: inherit; font-size: 11px; cursor: pointer; }
+.agenda-doctor-suggestions button:hover, .agenda-doctor-suggestions button.active { border-color: #8bc8c3; color: #087a76; background: #e8f7f4; }
+.agenda-doctor-suggestions span { padding: 5px 8px; color: #718494; font-size: 11px; }
+.agenda-doctor-selected { justify-self: end; color: #60788a; font-size: 10px; white-space: nowrap; }
+.agenda-doctor-selected b { color: #087a76; }
+.agenda-organization-label { color: #087a76; font-size: 10px; font-weight: 600; }
 .view-toggle { display: inline-flex; margin-left: auto; border: 1px solid #cbd9e3; border-radius: 9px; overflow: hidden; }.view-toggle button { display: inline-flex; align-items: center; justify-content: center; width: 42px; min-height: 34px; padding: 6px; border: 0; background: #fff; color: #526a7e; font: inherit; font-size: 12px; cursor: pointer; }.view-toggle button + button { border-left: 1px solid #cbd9e3; }.view-toggle button.active { background: #e4f6f2; color: #087a76; font-weight: 700; }
 .month-navigation { display: none; }
 .calendar-month-nav-inline { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 2px; color: #173852; text-transform: capitalize; }
@@ -204,15 +246,15 @@ html.dark-mode .quick-access-card:hover { background: #214656; }
 .cell-preview { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes-preview { max-width: 320px; white-space: normal; }
 .notes-preview-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; line-height: 1.35; }
-.status-select { min-height: 32px; min-width: 105px; padding: 5px 24px 5px 8px; border: 1px solid #cbd9e3; border-radius: 8px; color: #24455d; background: #fff; font: inherit; font-size: 12px; }
+.status-select { width: 100%; }
 .status-compact-select { min-height: 30px; min-width: 102px; padding: 5px 22px 5px 9px; border: 1px solid #cbd9e3; border-radius: 999px; color: #24566a; background: #effaf7; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
 .status-menu { position: relative; width: fit-content; min-width: 112px; }
 .status-menu-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 7px; min-height: 30px; width: 100%; padding: 5px 9px 5px 11px; border: 1px solid #cbd9e3; border-radius: 999px; color: #24566a; background: #effaf7; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
-.status-menu-trigger:hover, .status-menu-trigger[aria-expanded="true"] { border-color: #0f9f9a; box-shadow: 0 0 0 2px #d9f4f0; }
+.status-menu-trigger:hover, .status-menu-trigger[aria-expanded="true"] { border-color: #0f9f9a; box-shadow: none; outline: none; }
 .status-menu-list { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 142px; padding: 5px; border: 1px solid #d4e2e9; border-radius: 10px; background: #fff; box-shadow: 0 12px 24px #102a4326; }
 .status-menu-list button { display: block; width: 100%; padding: 8px 9px; border: 0; border-radius: 7px; background: transparent; color: #365368; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .status-menu-list button:hover, .status-menu-list button.active { background: #e8f7f4; color: #087a76; font-weight: 700; }
-.status-menu-list-portal { position: fixed; top: auto; left: auto; max-height: min(220px, calc(100vh - 16px)); overflow-y: auto; }
+.status-menu-list-portal { position: fixed; top: auto; left: auto; max-height: min(220px, calc(100vh - 16px)); overflow-y: auto; background: #fff; }
 .shared-select { position: relative; width: 100%; min-width: 0; }
 .shared-select-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 42px; padding: 8px 11px; border: 1px solid #cbd9e3; border-radius: 8px; color: #24455d; background: #fff; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .shared-select-trigger:hover, .shared-select-trigger[aria-expanded="true"] { border-color: #0f9f9a; box-shadow: 0 0 0 2px #d9f4f0; }
@@ -235,6 +277,8 @@ html.dark-mode .quick-access-card:hover { background: #214656; }
 .shared-select-search:focus { border-color: #0f9f9a; box-shadow: 0 0 0 2px #d9f4f0; }
 .shared-select-empty { display: block; padding: 9px 10px; color: #718494; font-size: 12px; }
 .shared-select-menu button:disabled { color: #9aaab5; cursor: not-allowed; }
+.editor-dialog:has(.status-select.is-open) { overflow: visible; }
+.editor-dialog .status-select .shared-select-menu { top: calc(100% + 6px); bottom: auto; max-height: 220px; overflow-y: auto; overflow-x: hidden; }
 .nowrap { white-space: nowrap; }
 .record-link { color: #0c6e6c; font-weight: 700; overflow-wrap: anywhere; }
 .record-link:hover { text-decoration: underline; }
@@ -252,7 +296,7 @@ button[title="Désarchiver"]::after { content: "↩"; display: inline-block; fon
 .empty-state { margin: 0; padding: 20px; color: #526a7e; font-size: 14px; line-height: 1.5; }
 
 .editor-dialog {
-  width: min(640px, calc(100vw - 32px));
+  width: min(760px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   padding: 0;
   border: 1px solid var(--line);
@@ -318,7 +362,15 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .editor-heading h2 { margin: 0; color: #173852; font-size: 20px; overflow-wrap: anywhere; }
 .editor-heading .round-button { flex: 0 0 34px; height: 34px; }
 .editor-form, .settings-form { display: grid; gap: 16px; padding: 22px 24px; font-size: 14px; }
-.settings-panel { width: min(100%, 860px); max-width: 860px; padding: 0; }
+.settings-panel { width: min(100%, 1180px) !important; max-width: 1180px !important; padding: 0; }
+.settings-form > .form-grid > .form-field:nth-child(2) { grid-column: 1; grid-row: 2; }
+.settings-form > .form-grid > .form-field:nth-child(3) { grid-column: 1; grid-row: 3; }
+.settings-form > .form-grid > .settings-countries { grid-column: 2; grid-row: 2 / span 2; align-self: stretch; }
+@media (max-width: 760px) {
+  .settings-form > .form-grid > .form-field:nth-child(2),
+  .settings-form > .form-grid > .form-field:nth-child(3),
+  .settings-form > .form-grid > .settings-countries { grid-column: 1; grid-row: auto; }
+}
 .settings-empty { width: min(100%, 620px); display: grid; gap: 10px; }
 .settings-empty h2, .settings-empty p { margin: 0; }
 .settings-empty p { color: #526a7e; line-height: 1.5; }
@@ -378,6 +430,21 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .dossier-tab-appointments > .dossier-section::-webkit-scrollbar { width: 8px; }
 .dossier-tab-appointments > .dossier-section::-webkit-scrollbar-thumb { border-radius: 999px; background: #a9c7cf; }
 .dossier-section h3 { margin: 0 0 10px; color: #173852; font-size: 14px; }
+.dossier-safety-grid { display: grid; grid-template-columns: minmax(150px, .45fr) minmax(0, 1fr); gap: 12px; }
+.dossier-safety-grid > div { display: grid; gap: 5px; padding: 14px; border: 1px solid #dbe8ee; border-radius: 10px; background: #f8fbfc; }
+.dossier-safety-grid span { color: #60788a; font-size: 11px; font-weight: 700; }
+.dossier-safety-grid strong { color: #173852; font-size: 14px; white-space: pre-line; }
+.dossier-safety-grid .dossier-allergy-warning { border-color: #f0c2a9; background: #fff8f3; }
+.dossier-allergy-card { display: grid; gap: 5px; padding: 14px; border: 1px solid #dbe8ee; border-radius: 10px; background: #f8fbfc; }
+.dossier-allergy-card span { color: #60788a; font-size: 11px; font-weight: 700; }
+.dossier-allergy-card strong { color: #173852; font-size: 14px; white-space: pre-line; }
+.dossier-allergy-card.dossier-allergy-warning { border-color: #f0c2a9; background: #fff8f3; }
+html.dark-mode .dossier-safety-grid > div { border-color: #2f4b5b; background: #142936; }
+html.dark-mode .dossier-safety-grid strong { color: #e6f0f4; }
+html.dark-mode .dossier-safety-grid .dossier-allergy-warning { border-color: #805044; background: #3b2825; }
+html.dark-mode .dossier-allergy-card { border-color: #2f4b5b; background: #142936; }
+html.dark-mode .dossier-allergy-card strong { color: #e6f0f4; }
+html.dark-mode .dossier-allergy-card.dossier-allergy-warning { border-color: #805044; background: #3b2825; }
 .dossier-item { display: grid; gap: 4px; padding: 11px 0; border-top: 1px solid #e5eef2; color: #365368; }
 .dossier-item:first-of-type { border-top: 0; padding-top: 2px; }
 .dossier-appointment-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -565,6 +632,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .pagination-page b { color: #173852; font-weight: 800; }
 .pagination-page em { color: #afbdc6; font-style: normal; }
 .time-block { width: 56px; }
+.queue-number { display: inline-grid; min-width: 30px; height: 26px; place-items: center; padding: 0 7px; border: 1px solid #bfe5df; border-radius: 999px; color: #087a76; background: #eaf9f6; font-size: 10px; font-weight: 800; }
 .time-block small { color: #54758a; font-size: 9px; font-weight: 700; text-transform: capitalize; white-space: nowrap; }
 .time-block b { color: #24455d; }
 .dashboard-grid { grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); }
@@ -739,6 +807,13 @@ html.dark-mode .agenda-filter-section .search-field svg { color: #9db6c3; }
 html.dark-mode .agenda-filter-section .round-button { color: #b8f2e8; background: #173b42; }
 html.dark-mode .agenda-toolbar .view-toggle button { background: #142936; color: #c4d6df; }
 html.dark-mode .agenda-toolbar .view-toggle button.active { background: #1d504f; color: #b8f2e8; }
+html.dark-mode .agenda-doctor-search { border-color: #356466; background: #173b3b; }
+html.dark-mode .agenda-doctor-search-copy strong { color: #dce9ef; }
+html.dark-mode .agenda-doctor-search-copy small, html.dark-mode .agenda-doctor-selected { color: #a9c0cc; }
+html.dark-mode .agenda-doctor-search-control .search-field input { color: #e8f1f5; background: #10232f; border-color: #3a5a6c; }
+html.dark-mode .agenda-doctor-suggestions { border-color: #3a5a6c; background: #142936; }
+html.dark-mode .agenda-doctor-suggestions button { border-color: #3a5a6c; color: #c7d9e2; background: #10232f; }
+html.dark-mode .agenda-doctor-suggestions button:hover, html.dark-mode .agenda-doctor-suggestions button.active { color: #b8f2e8; background: #1d504f; }
 html.dark-mode .calendar-weekdays { color: #a9c0cc; }
 html.dark-mode .calendar-month-nav-inline { color: #dce9ef; }
 html.dark-mode .agenda-date-label.past { color: #c4d6df; background: #2a4250; }
@@ -912,8 +987,32 @@ html.dark-mode .dossier-tabs button.active { color: #d9fffa; background: #173b42
 html.dark-mode .available-slots-toolbar strong { color: #f0f7fa; }
 html.dark-mode .available-slots-controls select { background: #10232f; border-color: #3a5a6c; color: #dce9ef; }
 @media (max-width: 720px) { .available-slots-toolbar { flex-direction: column; } .available-slots-controls { width: 100%; } .available-slots-controls label { flex: 1; } }
-@media (max-width: 980px) { .agenda-period-section, .agenda-criteria-section { flex-basis: 100%; min-width: 0; } .agenda-toolbar > .view-toggle { align-self: flex-start; } }
-@media (max-width: 1200px) { .agenda-criteria-section .agenda-filter-row { flex-wrap: wrap; } }
+@media (max-width: 1200px) {
+  .agenda-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .agenda-period-section, .agenda-criteria-section { grid-column: 1 / -1; }
+  .agenda-criteria-section .agenda-filter-primary { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}
+@media (max-width: 720px) {
+  .agenda-toolbar { display: flex; flex-wrap: wrap; }
+  .agenda-period-section, .agenda-criteria-section { flex: 1 1 100%; min-width: 0; }
+  .agenda-criteria-section .agenda-filter-primary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agenda-criteria-section .agenda-filter-primary .agenda-search-field { grid-column: 1 / -1; min-width: 0; }
+  .agenda-criteria-section .agenda-filter-primary .agenda-reset-button { grid-column: 1 / -1; width: 100%; }
+  .agenda-search-row { grid-template-columns: 1fr; }
+  .agenda-criteria-section .agenda-search-field, .agenda-criteria-section .agenda-reset-button { width: 100%; }
+  .agenda-toolbar > .view-toggle { margin-left: auto; align-self: flex-start; }
+  .agenda-doctor-search { grid-template-columns: 1fr; margin-inline: 12px; }
+  .agenda-doctor-search-control { width: 100%; }
+  .agenda-doctor-selected { justify-self: start; }
+  .agenda-doctor-suggestions { position: static; max-width: none; }
+}
+@media (max-width: 430px) {
+  .agenda-criteria-section .agenda-filter-primary { grid-template-columns: 1fr; }
+  .agenda-period-section .agenda-filter-row { display: grid; grid-template-columns: 1fr; }
+  .agenda-period-section .agenda-filter-field:first-child { width: 100%; }
+  .agenda-period-section .date-control { width: 100%; }
+  .agenda-period-section .date-control input { flex: 1 1 auto; width: auto; }
+}
 @media (max-width: 720px) { .prescription-row { grid-template-columns: 1fr 1fr; } .prescription-row input:first-child { grid-column: 1 / -1; } }
 @media (max-width: 720px) { .dossier-tab-notes .dossier-section { grid-template-columns: 1fr; } .dossier-tab-notes .dossier-section-heading { grid-column: auto; } }
 html.dark-mode .sidebar .nav-item { color: #ffffff !important; }
@@ -938,7 +1037,12 @@ html.dark-mode .dashboard-grid > .panel, html.dark-mode .bottom-grid > .panel { 
 .available-slots-total span { margin-top: 5px; color: #526a7e; font-size: 10px; font-weight: 700; }
 .available-slots-days { display: grid; gap: 18px; }
 .available-day { overflow: hidden; border: 1px solid #dce8ee; border-radius: 14px; background: #fbfdfe; }
-.available-day-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-bottom: 1px solid #e2edf1; background: #f4f9fb; }
+.available-day-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 16px; border-bottom: 1px solid #e2edf1; background: #f4f9fb; cursor: pointer; list-style: none; }
+.available-day-heading::-webkit-details-marker { display: none; }
+.available-day-heading::marker { content: ""; }
+.available-day-heading > svg { flex: 0 0 auto; color: #087a76; transition: transform .18s ease; }
+.available-day:not([open]) .available-day-heading { border-bottom-color: transparent; }
+.available-day[open] .available-day-heading > svg { transform: rotate(180deg); }
 .available-day-date { display: flex; align-items: baseline; gap: 8px; color: #173852; }
 .available-day-date span { color: #087a76; font-size: 11px; font-weight: 800; text-transform: uppercase; }
 .available-day-date strong { font-size: 15px; text-transform: capitalize; }

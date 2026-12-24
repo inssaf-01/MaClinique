@@ -27,8 +27,8 @@ export default async function SectionPage({ params, searchParams }: SectionPageP
   const editor = query.nouveau === "1" ? "nouveau" : singleValue(query.fiche);
 
   switch (module) {
-    case "agenda": return <AgendaView editor={editor} initialStatus={singleValue(query.statut)} initialDate={singleValue(query.jour)} initialStartTime={singleValue(query.debut)} initialEndTime={singleValue(query.fin)} initialDoctor={singleValue(query.medecin)} />;
-    case "historiqueRdv": return <AgendaView history editor={editor} initialStatus={singleValue(query.statut)} initialDate={singleValue(query.jour)} />;
+    case "agenda": return <AgendaView editor={editor} initialStatus={singleValue(query.statut)} initialDate={singleValue(query.jour)} initialStartTime={singleValue(query.debut)} initialEndTime={singleValue(query.fin)} initialDoctor={singleValue(query.medecin)} initialOrganization={singleValue(query.etablissement) ?? (singleValue(query.etablissements) === "tous" ? "all" : undefined)} />;
+    case "historiqueRdv": return <AgendaView history editor={editor} initialStatus={singleValue(query.statut)} initialDate={singleValue(query.jour)} initialOrganization={singleValue(query.etablissements) === "tous" ? "all" : undefined} />;
     case "patients": return <PatientsView editor={editor} />;
     case "consultations": return <ConsultationsView editor={editor} appointmentId={singleValue(query.rendezVous)} dossierId={singleValue(query.dossier)} patientId={singleValue(query.patient)} />;
     case "operations": return <OperationsView editor={editor} />;

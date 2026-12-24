@@ -301,6 +301,28 @@ export class AdminService {
     return this.getDepartments(scopeOrganizationId);
   }
 
+  async updateDepartment(id: string, name: string, organizationIds: string[], scopeOrganizationId?: string, labelEn?: string) {
+    const ids = [...new Set(organizationIds)].filter(Boolean);
+    if (!name.trim() || !ids.length) throw new BadRequestException("Le nom et au moins une organisation sont obligatoires.");
+    if (scopeOrganizationId && ids.some((value) => value !== scopeOrganizationId)) throw new ForbiddenException("Un administrateur d’organisation ne peut modifier que son organisation.");
+    const department = await (this.prisma as any).department.findUnique({ where: { id }, include: { organizationLinks: true } });
+    if (!department || (scopeOrganizationId && !department.organizationLinks.some((link: any) => link.organizationId === scopeOrganizationId))) throw new NotFoundException("Département introuvable.");
+    await (this.prisma as any).department.update({ where: { id }, data: { name: name.trim(), labelEn: labelEn?.trim() || name.trim() } });
+    await (this.prisma as any).departmentOrganization.deleteMany({ where: { departmentId: id, ...(scopeOrganizationId ? { organizationId: scopeOrganizationId } : {}) } });
+    await (this.prisma as any).departmentOrganization.createMany({ data: ids.map((organizationId) => ({ departmentId: id, organizationId })), skipDuplicates: true });
+    return this.getDepartments(scopeOrganizationId);
+  }
+
+  async deleteDepartment(id: string, scopeOrganizationId?: string) {
+    const department = await (this.prisma as any).department.findUnique({ where: { id }, include: { organizationLinks: true } });
+    if (!department || (scopeOrganizationId && !department.organizationLinks.some((link: any) => link.organizationId === scopeOrganizationId))) throw new NotFoundException("Département introuvable.");
+    if (scopeOrganizationId) await (this.prisma as any).departmentOrganization.deleteMany({ where: { departmentId: id, organizationId: scopeOrganizationId } });
+    else await (this.prisma as any).department.delete({ where: { id } });
+    const remaining = await (this.prisma as any).departmentOrganization.count({ where: { departmentId: id } });
+    if (!remaining) await (this.prisma as any).department.delete({ where: { id } }).catch(() => undefined);
+    return this.getDepartments(scopeOrganizationId);
+  }
+
   async getCountries() {
     return this.prisma.country.findMany({ orderBy: { name: "asc" }, select: { id: true, code: true, name: true, isActive: true, _count: { select: { organizations: true } } } });
   }

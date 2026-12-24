@@ -28,7 +28,7 @@ const ids = {
 const rolePermissionCodes: Record<string, string[]> = {
   ADMIN: ["patients:read", "patients:write", "appointments:read", "appointments:write", "medical-records:read", "medical-records:write", "consultations:read", "consultations:write", "documents:read", "documents:write", "prescriptions:write", "operative-records:read", "operative-records:write", "operations:read", "operations:write", "stock:read", "stock:write", "staff:read", "staff:write", "organization:settings"],
   DOCTOR: ["patients:read", "patients:write", "appointments:read", "appointments:write", "medical-records:read", "medical-records:write", "consultations:read", "consultations:write", "documents:read", "documents:write", "prescriptions:write", "operative-records:read", "operative-records:write", "operations:read", "operations:write", "stock:read"],
-  NURSE: ["patients:read", "appointments:read", "medical-records:read", "consultations:read", "operative-records:read", "operations:read", "operations:write", "stock:read", "stock:write"],
+  NURSE: ["patients:read", "appointments:read", "operations:read"],
   SECRETARY: ["patients:read", "patients:write", "appointments:read", "appointments:write", "stock:read"],
   PATIENT: [],
 };
@@ -43,6 +43,7 @@ async function main() {
     ["ROOM_TYPE", "CONSULTATION", "Salle de consultation"], ["ROOM_TYPE", "LABORATORY", "Laboratoire"], ["ROOM_TYPE", "OPERATING", "Bloc opératoire"], ["ROOM_TYPE", "EMERGENCY", "Urgences"],
     ["SERVICE_TYPE", "GENERAL_MEDICINE", "Médecine générale"], ["SERVICE_TYPE", "SURGERY", "Chirurgie"], ["SERVICE_TYPE", "NURSING", "Soins infirmiers"],
     ["DOCUMENT_TYPE", "PRESCRIPTION", "Ordonnance"], ["DOCUMENT_TYPE", "RESULT", "Résultat d’examen"], ["DOCUMENT_TYPE", "REPORT", "Compte rendu"], ["DOCUMENT_TYPE", "IMAGE", "Image médicale"], ["DOCUMENT_TYPE", "SCAN", "Scanner"], ["DOCUMENT_TYPE", "OTHER", "Autre"],
+    ["BLOOD_GROUP", "A_POSITIVE", "A+"], ["BLOOD_GROUP", "A_NEGATIVE", "A-"], ["BLOOD_GROUP", "B_POSITIVE", "B+"], ["BLOOD_GROUP", "B_NEGATIVE", "B-"], ["BLOOD_GROUP", "AB_POSITIVE", "AB+"], ["BLOOD_GROUP", "AB_NEGATIVE", "AB-"], ["BLOOD_GROUP", "O_POSITIVE", "O+"], ["BLOOD_GROUP", "O_NEGATIVE", "O-"],
     ["DOSAGE_UNIT", "TABLET", "Comprimé"], ["DOSAGE_UNIT", "CAPSULE", "Gélule"], ["DOSAGE_UNIT", "SPOON", "Cuillère"], ["DOSAGE_UNIT", "AMPOULE", "Ampoule"], ["DOSAGE_UNIT", "DOSE", "Dose"],
     ["PRESCRIPTION_FREQUENCY", "ONCE_DAILY", "1 fois par jour"], ["PRESCRIPTION_FREQUENCY", "TWICE_DAILY", "2 fois par jour"], ["PRESCRIPTION_FREQUENCY", "THREE_DAILY", "3 fois par jour"], ["PRESCRIPTION_FREQUENCY", "EVERY_8_HOURS", "Toutes les 8 heures"], ["PRESCRIPTION_FREQUENCY", "AS_NEEDED", "Au besoin"],
     ["PRESCRIPTION_DURATION", "ONE_DAY", "1 jour"], ["PRESCRIPTION_DURATION", "THREE_DAYS", "3 jours"], ["PRESCRIPTION_DURATION", "FIVE_DAYS", "5 jours"], ["PRESCRIPTION_DURATION", "SEVEN_DAYS", "7 jours"], ["PRESCRIPTION_DURATION", "FIFTEEN_DAYS", "15 jours"], ["PRESCRIPTION_DURATION", "ONE_MONTH", "1 mois"],

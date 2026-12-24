@@ -93,6 +93,7 @@ model Organization {
   members        OrganizationMember[]
   parameters     Parameter[]
   patientLinks   PatientOrganization[]
+  patientDoctors PatientDoctor[]
   medicalRecords MedicalRecord[]
   rooms          Room[]
   countries      OrganizationCountry[]
@@ -171,6 +172,7 @@ model Parameter {
   consultationStatuses Consultation[] @relation("ConsultationStatusParameter")
   operationStatuses Operation[] @relation("OperationStatusParameter")
   operationTeamRoles OperationTeam[] @relation("OperationTeamRoleParameter")
+  patientDoctorStatuses PatientDoctor[] @relation("PatientDoctorStatusParameter")
   inventoryTypes InventoryItem[] @relation("InventoryTypeParameter")
   stockMovementTypes StockMovement[] @relation("StockMovementTypeParameter")
   roomTypes Room[] @relation("RoomTypeParameter")
@@ -256,6 +258,7 @@ model Doctor {
   teamEntries   OperationTeam[]
   medicalRecords MedicalRecord[]
   documents      DocumentReference[]
+  patientAssignments PatientDoctor[]
 }
 
 model Nurse {
@@ -313,11 +316,13 @@ model Patient {
   firstName     String
   lastName      String
   cin           String?
-  cinHash       String?               @unique
+  cinHash       String?
   passportCode  String?
-  passportCodeHash String?            @unique
+  passportCodeHash String?
   phone         String?
   dateOfBirth   DateTime?
+  bloodGroup    String?
+  allergies     String?
     isArchived    Boolean               @default(false)
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
@@ -327,6 +332,7 @@ model Patient {
   operations    Operation[]
   medicalRecords MedicalRecord[]
   organizations PatientOrganization[]
+  doctorAssignments PatientDoctor[]
   archives      PatientArchive[]
 }
 
@@ -400,6 +406,8 @@ model PatientOrganization {
   organizationId String       @db.Uuid
   portalUserId   String?      @db.Uuid
   reference      String?
+  cinHash        String?      @db.VarChar(64)
+  passportCodeHash String?    @db.VarChar(64)
   isArchived     Boolean      @default(false)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   patient        Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
@@ -407,8 +415,28 @@ model PatientOrganization {
   requests       AppointmentRequest[]
 
   @@unique([patientId, organizationId])
+  @@unique([organizationId, cinHash])
+  @@unique([organizationId, passportCodeHash])
   @@unique([organizationId, portalUserId])
   @@index([portalUserId])
+}
+
+model PatientDoctor {
+  id              String    @id @default(uuid()) @db.Uuid
+  patientId       String    @db.Uuid
+  organizationId  String    @db.Uuid
+  doctorId        String    @db.Uuid
+  statusParameterId String  @db.Uuid
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  patient         Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  doctor          Doctor       @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  statusParameter Parameter    @relation("PatientDoctorStatusParameter", fields: [statusParameterId], references: [id], onDelete: Restrict)
+
+  @@unique([patientId, organizationId, doctorId])
+  @@index([organizationId, doctorId, statusParameterId])
+  @@index([patientId, organizationId])
 }
 
 model MedicalRecord {

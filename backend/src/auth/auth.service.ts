@@ -12,6 +12,7 @@ const sessionIncludes = {
     orderBy: [{ organization: { name: "asc" } }, { organizationId: "asc" }],
   },
   doctorProfile: { select: { id: true } },
+  nurseProfile: { select: { id: true } },
 } satisfies Prisma.UserInclude;
 
 type LoginUser = Prisma.UserGetPayload<{ include: typeof sessionIncludes }>;
@@ -142,8 +143,9 @@ export class AuthService {
       : (permissionRows as { permission: { code: string } }[]).map((row) => row.permission.code);
     const effectivePermissions: string[] = [...new Set(dynamicPermissions)];
     const doctorId = roles.includes("DOCTOR") ? user.doctorProfile?.id ?? null : null;
-    const authUser: AuthUser = { userId: user.id, organizationId, doctorId, roles, permissions: effectivePermissions, isPlatformAdmin: user.isPlatformAdmin, authVersion: user.authVersion };
-    return { accessToken: this.sign(authUser), user: { id: user.id, name: user.displayName, email: user.email, doctorId: authUser.doctorId, organizationId, organizations: [...organizationsById.values()], roles, permissions: authUser.permissions, isPlatformAdmin: user.isPlatformAdmin } };
+    const nurseId = roles.includes("NURSE") ? user.nurseProfile?.id ?? null : null;
+    const authUser: AuthUser = { userId: user.id, organizationId, doctorId, nurseId, roles, permissions: effectivePermissions, isPlatformAdmin: user.isPlatformAdmin, authVersion: user.authVersion };
+    return { accessToken: this.sign(authUser), user: { id: user.id, name: user.displayName, email: user.email, doctorId: authUser.doctorId, nurseId: authUser.nurseId, organizationId, organizations: [...organizationsById.values()], roles, permissions: authUser.permissions, isPlatformAdmin: user.isPlatformAdmin } };
   }
 
   private async createRefreshToken(user: LoginUser, previousTokenId?: string, upgradedHash?: string) {

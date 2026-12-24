@@ -17,6 +17,7 @@ export default function DashboardPage() {
   const session = getAuthSession();
   if (session?.user.isPlatformAdmin) return <PlatformDashboard />;
   if (session?.user.roles.includes("ADMIN")) return <OrganizationAdminDashboard data={clinic?.data ?? emptyClinicData} today={today} />;
+  if (session?.user.roles.includes("NURSE")) return <NurseDashboard data={clinic?.data ?? emptyClinicData} today={today} />;
   if (session?.user.roles.includes("DOCTOR") && session.user.doctorId) return <DoctorDashboard data={clinic?.data ?? emptyClinicData} today={today} doctorId={session.user.doctorId} doctorName={session.user.name} />;
 
   return (
@@ -33,12 +34,25 @@ export default function DashboardPage() {
   );
 }
 
+function NurseDashboard({ data, today }: { data: ClinicData; today: string }) {
+  const { t } = useLanguage();
+  const todayAppointments = data.appointments.filter((entry) => entry.date === today && isAppointmentScheduled(entry.status) && entry.status !== "COMPLETED");
+  const todayOperations = data.operations.filter((entry) => entry.date === today && isOperationScheduled(entry.status) && entry.status !== "COMPLETED");
+  const patientsToPrepare = new Set([...todayAppointments.map((entry) => entry.patientId), ...todayOperations.map((entry) => entry.patientId)]).size;
+  return <>
+    <div className="welcome-row"><div><p className="eyebrow">{formatDay(today, { weekday: "long", day: "numeric", month: "long" })}</p><h1>{t("Tableau de bord infirmier")}</h1><p className="dashboard-subtitle">{t("Les patients et opérations à préparer aujourd’hui.")}</p></div></div>
+    <div className="metric-grid organization-metrics"><MetricCard Icon={CalendarDays} label={t("Rendez-vous à préparer")} context={t("Aujourd’hui") } value={todayAppointments.length} tone="blue" href="/agenda" /><MetricCard Icon={Stethoscope} label={t("Opérations du jour")} context={t("Coordination des équipes") } value={todayOperations.length} tone="violet" href="/operations" /><MetricCard Icon={Users} label={t("Patients à préparer")} context={t("Rendez-vous et opérations") } value={patientsToPrepare} tone="teal" href="/patients" /></div>
+    <div className="dashboard-grid organization-dashboard-grid"><section className="panel"><div className="panel-heading"><div><h2>{t("Opérations du jour")}</h2><small className="panel-caption">{t("Préparation, salle et équipe")}</small></div><Stethoscope size={17} className="panel-heading-icon" /></div>{todayOperations.length ? <ul className="management-list">{todayOperations.map((entry) => <li key={entry.id}><span className="list-icon blue"><ClipboardList size={15} /></span><span><strong>{entry.title}</strong><small>{patientName(data.patients, entry.patientId)} · {entry.startTime} – {entry.endTime}</small></span></li>)}</ul> : <EmptyState>{t("Aucune opération prévue aujourd’hui.")}</EmptyState>}</section><section className="panel"><div className="panel-heading"><div><h2>{t("Rendez-vous à préparer")}</h2><small className="panel-caption">{t("Accès rapide à l’agenda")}</small></div><CalendarDays size={17} className="panel-heading-icon" /></div>{todayAppointments.length ? <ul className="management-list">{todayAppointments.slice(0, 6).map((entry) => <li key={entry.id}><span className="list-icon blue"><Clock3 size={15} /></span><span><strong>{patientName(data.patients, entry.patientId)}</strong><small>{entry.startTime} – {entry.endTime} · {t(appointmentStatuses[entry.status].label)}</small></span></li>)}</ul> : <EmptyState>{t("Aucun rendez-vous à préparer aujourd’hui.")}</EmptyState>}</section></div>
+  </>;
+}
+
 const emptyClinicData: ClinicData = {
   organization: { name: "", city: "", type: "CABINET", countryIds: [] },
   countries: [],
   medications: [],
     documentTypes: [],
   prescriptionParameters: [],
+  bloodGroups: [],
   doctors: [], nurses: [], departments: [], rooms: [], patients: [], medicalRecords: [], appointments: [],
   consultations: [], operations: [], inventory: [], stockMovements: [], documents: [],
 };
@@ -51,9 +65,16 @@ function OrganizationAdminDashboard({ data, today }: { data: ClinicData; today: 
   const activePatients = data.patients.filter(patient => !patient.isArchived).length;
   const openOperations = data.operations.filter(entry => entry.date >= today && isOperationScheduled(entry.status) && entry.status !== "COMPLETED");
   const drafts = data.consultations.filter(entry => entry.status === "DRAFT").length;
+  const unfinishedAppointment = (entry: ClinicData["appointments"][number]) => entry.status !== "COMPLETED" && entry.status !== "CANCELLED" && entry.status !== "ARCHIVED";
+  const remainingToday = data.appointments.filter(entry => entry.date === today && unfinishedAppointment(entry)).length;
+  const urgentToday = data.appointments.filter(entry => entry.date === today && entry.type === "URGENT" && unfinishedAppointment(entry)).length;
+  const overdueAppointments = data.appointments.filter(entry => entry.date < today && unfinishedAppointment(entry)).length;
   const doctorLoad = data.doctors.map(doctor => ({ ...doctor, count: upcoming.filter(entry => entry.doctorId === doctor.id).length })).sort((a, b) => b.count - a.count);
   const recentConsultations = [...data.consultations].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
   const alerts = [
+    overdueAppointments ? { tone: "red", icon: AlertTriangle, label: `${overdueAppointments} ${t("rendez-vous antérieur(s) non terminé(s)")}`, hint: t("À régulariser dans l’agenda"), href: "/agenda" } : null,
+    urgentToday ? { tone: "red", icon: AlertTriangle, label: `${urgentToday} ${t("urgence(s) aujourd’hui")}`, hint: t("Rendez-vous urgents encore ouverts"), href: "/agenda" } : null,
+    remainingToday ? { tone: "amber", icon: Clock3, label: `${remainingToday} ${t("rendez-vous restant(s) aujourd’hui")}`, hint: t("Rendez-vous du jour non terminés"), href: "/agenda" } : null,
     drafts ? { tone: "amber", icon: AlertTriangle, label: `${drafts} ${t("consultation(s) en brouillon")}`, hint: t("Notes à valider par l’équipe médicale"), href: "/consultations" } : null,
     openOperations.length ? { tone: "violet", icon: Stethoscope, label: `${openOperations.length} ${t("opération(s) planifiée(s)")}`, hint: t("Vérifier les salles et les équipes"), href: "/operations" } : null,
   ].filter(Boolean) as { tone: string; icon: LucideIcon; label: string; hint: string; href: string }[];

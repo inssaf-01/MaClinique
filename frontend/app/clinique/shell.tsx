@@ -20,6 +20,7 @@ const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api")
 export function ClinicShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const clinic = useClinic();
   const { t } = useLanguage();
@@ -33,6 +34,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
   const roles = session?.user.roles ?? [];
   const permissions = session?.user.permissions ?? [];
   const isOrganizationAdmin = roles.includes("ADMIN");
+  const isNurse = roles.includes("NURSE") && !isOrganizationAdmin && !isPlatformAdmin;
   const patientOnly = isPatientOnly(session);
   const home = patientOnly ? "/patient/rendez-vous" : "/";
   const redirectPatient = patientOnly && pathname !== "/login" && pathname !== "/profil" && !pathname.startsWith("/patient/");
@@ -57,6 +59,12 @@ export function ClinicShell({ children }: { children: ReactNode }) {
   }, [redirectPatient, home, router]);
 
   useEffect(() => {
+    if (!isNurse) return;
+    const allowed = pathname === "/" || pathname === "/agenda" || pathname === "/historiqueRdv" || pathname === "/patients" || pathname === "/operations" || pathname === "/profil";
+    if (!allowed) router.replace("/");
+  }, [isNurse, pathname, router]);
+
+  useEffect(() => {
     const saved = window.localStorage.getItem("maclinique-theme");
     setDarkMode(saved === "dark");
   }, []);
@@ -75,6 +83,10 @@ export function ClinicShell({ children }: { children: ReactNode }) {
 
   async function changeOrganization(organizationId: string) {
     if (switchingOrganization || organizationId === session?.user.organizationId) return;
+    if (organizationId === "__all__") {
+      router.push(`${pathname}?etablissements=tous`);
+      return;
+    }
     setSwitchingOrganization(true);
     setOrganizationError(false);
     try {
@@ -127,15 +139,15 @@ export function ClinicShell({ children }: { children: ReactNode }) {
         {!isPlatformAdmin && organizations.length > 1 && <div className="organization-picker">
           <div className="organization-picker-heading">
             <span className="organization-picker-icon"><Building2 size={15} aria-hidden="true" /></span>
-            <span>{t("Établissement actif")}</span>
+            <span>{searchParams.get("etablissements") === "tous" && (pathname === "/agenda" || pathname === "/historiqueRdv") ? t("Établissements affichés") : t("Établissement actif")}</span>
           </div>
           <SelectMenu
             className="organization-select"
-            value={session?.user.organizationId ?? ""}
+            value={searchParams.get("etablissements") === "tous" && (pathname === "/agenda" || pathname === "/historiqueRdv") ? "__all__" : (session?.user.organizationId ?? "")}
             onChange={(value) => void changeOrganization(value)}
             ariaLabel="Établissement actif"
             disabled={switchingOrganization}
-            options={organizations.map((item) => ({ value: item.id, label: item.name, translateLabel: false }))}
+            options={[...((pathname === "/agenda" || pathname === "/historiqueRdv") ? [{ value: "__all__", label: t("Tous les établissements"), translateLabel: false }] : []), ...organizations.map((item) => ({ value: item.id, label: item.name, translateLabel: false }))]}
           />
           {organizationError && <span className="organization-picker-error" role="alert">{t("Impossible de changer d’établissement.")}</span>}
         </div>}
@@ -156,17 +168,17 @@ export function ClinicShell({ children }: { children: ReactNode }) {
           <nav aria-label={t("Vue d’ensemble")}>
             {canReadClinical("appointments:read") && navItem("/", t("Tableau de bord"), LayoutDashboard)}
             {canReadClinical("appointments:read") && navItem("/agenda", t(clinicSections.agenda), CalendarDays)}
-            {session?.user.doctorId && roles.includes("DOCTOR") && navItem("/demandes-rdv", t("Demandes de rendez-vous"), CalendarPlus)}
+            {/* Menu temporairement masqué : la page reste disponible via son URL. */}
             {canReadClinical("appointments:read") && navItem("/historiqueRdv", t(clinicSections.historiqueRdv), History)}
             {canReadClinical("patients:read") && navItem("/patients", t(clinicSections.patients), Users)}
-            {canReadClinical("consultations:read") && navItem("/consultations", t(clinicSections.consultations), ClipboardList)}
+            {!isNurse && canReadClinical("consultations:read") && navItem("/consultations", t(clinicSections.consultations), ClipboardList)}
           </nav>
 
           <div className="nav-section-label">{t("Établissement")}</div>
           <nav aria-label={t("Établissement")}>
             {canReadClinical("operations:read") && navItem("/operations", t(clinicSections.operations), Stethoscope)}
-            {canReadClinical("stock:read") && navItem("/stocks", t(clinicSections.stocks), Package)}
-            {canReadClinical("consultations:read") && navItem("/documents", t(clinicSections.documents), FileText)}
+            {!isNurse && canReadClinical("stock:read") && navItem("/stocks", t(clinicSections.stocks), Package)}
+            {!isNurse && canReadClinical("consultations:read") && navItem("/documents", t(clinicSections.documents), FileText)}
           </nav>
         </>}
 

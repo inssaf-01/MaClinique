@@ -1,6 +1,6 @@
 export type AuthSession = {
   accessToken: string;
-  user: { id: string; name: string; email: string; doctorId: string | null; organizationId: string; organizations?: { id: string; name: string }[]; roles: string[]; permissions: string[]; isPlatformAdmin: boolean };
+  user: { id: string; name: string; email: string; doctorId: string | null; nurseId?: string | null; organizationId: string; organizations?: { id: string; name: string }[]; roles: string[]; permissions: string[]; isPlatformAdmin: boolean };
 };
 
 const key = "maclinique-auth";
