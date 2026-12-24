@@ -5,6 +5,14 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 export type Language = "fr" | "en";
 
 const english: Record<string, string> = {
+  "Modifier / remplacer le fichier": "Edit / replace file",
+  "Modifier le document médical": "Edit medical document",
+  "Laissez vide pour conserver le fichier actuel, ou choisissez un nouveau fichier.": "Leave empty to keep the current file, or choose a new one.",
+  "Fichier actuel": "Current file",
+  "fichier enregistré": "stored file",
+  "Rechercher une aide...": "Search for help...",
+  "Rechercher dans l’aide": "Search help",
+  "Aucune aide ne correspond à votre recherche.": "No help matches your search.",
   "Pilotage de l’établissement": "Organization operations",
   "Une vue opérationnelle sur les équipes, les flux et la capacité de l’établissement.": "An operational view of teams, workload and organization capacity.",
   "Gérer l’équipe": "Manage team",

@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ChevronRight, CircleHelp, ExternalLink, MessageCircle, X } from "lucide-react";
+import { Bot, ChevronRight, CircleHelp, ExternalLink, MessageCircle, Search, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -25,6 +25,7 @@ export function CareAssistant({ session }: { session: AuthSession | null }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<Guide | null>(null);
+  const [query, setQuery] = useState("");
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const permissions = session?.user.permissions ?? [];
@@ -39,14 +40,19 @@ export function CareAssistant({ session }: { session: AuthSession | null }) {
       return aMatch - bMatch;
     });
   }, [available, pathname]);
+  const filteredGuides = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase();
+    if (!normalized) return contextualGuides;
+    return contextualGuides.filter((guide) => `${t(guide.title)} ${t(guide.description)}`.toLocaleLowerCase().includes(normalized));
+  }, [contextualGuides, query, t]);
   if (!session || !available.length) return null;
 
   return <div className="care-assistant">
     {open && <section className="care-assistant-panel" aria-label={t("Assistant MaClinique")}>
       <header><div className="care-assistant-title"><span><Bot size={17} /></span><div><strong>{t("Assistant MaClinique")}</strong><small>{t("Je vous guide selon vos accès")}</small></div></div><button type="button" className="care-assistant-close" onClick={() => setOpen(false)} aria-label={t("Fermer")}><X size={17} /></button></header>
-      {!active ? <div className="care-assistant-content"><p className="care-assistant-context">{selectedRecord ? `${t(currentContext)} ${t("Un élément est ouvert : vous pouvez le consulter ou le modifier.")}` : t(currentContext)}</p><p className="care-assistant-intro">{t("Actions recommandées")}</p>{contextualGuides.map((guide) => <div className="care-guide-card" key={guide.title}><button type="button" className="care-guide-main" onClick={() => setActive(guide)}><span><strong>{t(guide.title)}</strong><small>{t(guide.description)}</small></span><ChevronRight size={16} /></button><Link className="care-guide-open" href={guide.href} onClick={() => setOpen(false)}>{t("Ouvrir")}</Link></div>)}</div>
+      {!active ? <div className="care-assistant-content"><p className="care-assistant-context">{selectedRecord ? `${t(currentContext)} ${t("Un élément est ouvert : vous pouvez le consulter ou le modifier.")}` : t(currentContext)}</p><label className="care-assistant-search"><Search size={16} aria-hidden="true" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Rechercher une aide...")} aria-label={t("Rechercher dans l’aide")} /></label><p className="care-assistant-intro">{t("Actions recommandées")}</p>{filteredGuides.length ? filteredGuides.map((guide) => <div className="care-guide-card" key={guide.title}><button type="button" className="care-guide-main" onClick={() => setActive(guide)}><span><strong>{t(guide.title)}</strong><small>{t(guide.description)}</small></span><ChevronRight size={16} /></button><Link className="care-guide-open" href={guide.href} onClick={() => setOpen(false)}>{t("Ouvrir")}</Link></div>) : <p className="care-assistant-empty">{t("Aucune aide ne correspond à votre recherche.")}</p>}</div>
         : <div className="care-assistant-content"><button type="button" className="care-back-link" onClick={() => setActive(null)}>← {t("Toutes les actions")}</button><h3>{t(active.title)}</h3><p className="care-assistant-description">{t(active.description)}</p><ol className="care-steps">{active.steps.map((step) => <li key={step}>{t(step)}</li>)}</ol><Link className="primary-button care-start-button" href={active.href} onClick={() => setOpen(false)}>{t("Commencer") } <ExternalLink size={14} /></Link></div>}
     </section>}
-    <button type="button" className={`care-assistant-trigger${open ? " is-open" : ""}`} onClick={() => { setOpen((value) => !value); setActive(null); }} aria-label={t("Ouvrir l’assistant MaClinique")}><MessageCircle size={19} /><span>{t("Besoin d’aide ?")}</span><CircleHelp size={15} /></button>
+    <button type="button" className={`care-assistant-trigger${open ? " is-open" : ""}`} onClick={() => { setOpen((value) => !value); setActive(null); setQuery(""); }} aria-label={t("Ouvrir l’assistant MaClinique")}><MessageCircle size={19} /><span>{t("Besoin d’aide ?")}</span><CircleHelp size={15} /></button>
   </div>;
 }

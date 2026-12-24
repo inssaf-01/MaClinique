@@ -284,6 +284,14 @@ export function addDocument(data: ClinicData, input: Omit<DocumentReference, "id
   return { ...data, documents: [...data.documents, document] };
 }
 
+export function updateDocument(data: ClinicData, id: string, input: Partial<Pick<DocumentReference, "title" | "type" | "isPrivate" | "consultationId">>): ClinicData {
+  const title = input.title?.trim();
+  if (title !== undefined) check(title, "Renseignez le titre du document.");
+  if (input.type !== undefined) check(data.documentTypes.some((option) => option.code === input.type) || Object.hasOwn(documentTypes, input.type), "Sélectionnez un type de document.");
+  const existing = getRecord(data.documents, id);
+  return { ...data, documents: data.documents.map((document) => document.id === id ? { ...document, ...input, title: title ?? existing.title } : document) };
+}
+
 export function saveOrganization(data: ClinicData, input: ClinicData["organization"]): ClinicData {
   const name = input.name.trim();
   const city = input.city.trim();

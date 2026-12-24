@@ -33,7 +33,7 @@ export default async function SectionPage({ params, searchParams }: SectionPageP
     case "consultations": return <ConsultationsView editor={editor} appointmentId={singleValue(query.rendezVous)} dossierId={singleValue(query.dossier)} patientId={singleValue(query.patient)} />;
     case "operations": return <OperationsView editor={editor} />;
     case "stocks": return <StocksView editor={editor} />;
-    case "documents": return <DocumentsView editor={editor} consultationId={singleValue(query.consultation)} />;
+    case "documents": return <DocumentsView editor={editor} editId={singleValue(query.modifier)} consultationId={singleValue(query.consultation)} />;
     case "parametres": return <SettingsView />;
   }
 }
