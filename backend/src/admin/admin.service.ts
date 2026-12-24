@@ -65,9 +65,16 @@ export class AdminService {
     const passwordHash = await hashPassword(input.password);
     const user = await this.prisma.$transaction(async (tx) => {
       if (input.patientId) await lockSchedule(tx);
+      const defaultRoles = organizationId
+        ? await tx.organizationRole.findMany({
+            where: { organizationId, code: { in: roles }, isDefault: true, isActive: true },
+            select: { id: true, code: true },
+          })
+        : [];
+      const defaultRoleIds = new Map(defaultRoles.map((role) => [role.code, role.id]));
       const created = await tx.user.create({ data: {
         email, displayName: input.displayName.trim(), passwordHash, isPlatformAdmin,
-        organizationLinks: organizationId ? { createMany: { data: roles.flatMap((role) => role === "PLATFORM_ADMIN" ? [] : [{ organizationId, role }]) } } : undefined,
+        organizationLinks: organizationId ? { create: roles.flatMap((role) => role === "PLATFORM_ADMIN" ? [] : [{ organizationId, role, roleId: defaultRoleIds.get(role) ?? null }]) } : undefined,
         doctorProfile: roles.includes("DOCTOR") ? { create: { specialty: input.specialty?.trim() || null } } : undefined,
         nurseProfile: roles.includes("NURSE") ? { create: { department: input.department?.trim() || null } } : undefined,
       } });

@@ -37,6 +37,7 @@ const emptyClinicData: ClinicData = {
   organization: { name: "", city: "", type: "CABINET", countryIds: [] },
   countries: [],
   medications: [],
+    documentTypes: [],
   prescriptionParameters: [],
   doctors: [], nurses: [], departments: [], rooms: [], patients: [], medicalRecords: [], appointments: [],
   consultations: [], operations: [], inventory: [], stockMovements: [], documents: [],

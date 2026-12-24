@@ -13,6 +13,7 @@ import { clearAuthSession, getAuthSession, isPatientOnly, switchAuthOrganization
 import { useLanguage } from "../i18n";
 import { LanguagePicker } from "../shared/language-picker";
 import { SelectMenu } from "../shared/components";
+import { CareAssistant } from "../shared/care-assistant";
 
 const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
 
@@ -194,6 +195,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
           {session && !redirectPatient ? children : null}
         </main>
       </div>
+      <CareAssistant session={session} />
     </>
   );
 }

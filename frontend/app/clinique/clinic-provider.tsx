@@ -22,6 +22,7 @@ export const emptyClinicData: ClinicData = {
   countries: [],
   medications: [],
   prescriptionParameters: [],
+  documentTypes: [],
   doctors: [], nurses: [], departments: [], rooms: [], patients: [], medicalRecords: [], appointments: [],
     consultations: [], operations: [], inventory: [], stockMovements: [], documents: [], archivedPatients: [],
 };

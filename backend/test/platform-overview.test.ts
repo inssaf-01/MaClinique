@@ -68,7 +68,7 @@ test("platform totals count distinct accounts, attribute load and exclude unknow
     await tx.consultation.create({ data: {
       ...links, createdAt: start,
       prescriptions: { create: { createdAt: asOf } },
-      documents: { create: { title: "Test", type: "Test", createdAt: asOf } },
+      documents: { create: { title: "Test", type: "Test", createdAt: asOf, organizationId: active.id, patientId: patient.id, doctorId: doctor.id } },
     } });
 
     const result = await read();

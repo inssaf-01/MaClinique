@@ -39,7 +39,11 @@ export async function persistClinicContext(data: ClinicData, previous: ClinicDat
   const payload = {
     ...context,
     documents: data.documents.filter(({ id }) => !existingDocumentIds.has(id))
-      .map(({ id, consultationId, title, type }) => ({ id, consultationId, title, type })),
+      // Le backend doit connaître le propriétaire médical du document pour
+      // appliquer les règles de confidentialité et d'établissement.
+      .map(({ id, consultationId, patientId, doctorId, title, type, isPrivate }) => ({
+        id, consultationId, patientId, doctorId, title, type, isPrivate,
+      })),
     appointments: changedRows(data.appointments, previous.appointments),
     operations: changedRows(data.operations, previous.operations),
     organization: countriesChanged ? organization : undefined,

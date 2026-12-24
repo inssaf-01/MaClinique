@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Put, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Req, Res, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
+import type { Response } from "express";
 import { AuthGuard } from "../auth/auth.guard";
 import type { AuthUser } from "../auth/auth.types";
 import { permissions } from "../auth/permissions";
@@ -10,6 +11,22 @@ import { PatientArchiveService } from "./patient-archive.service";
 @UseGuards(AuthGuard)
 export class ClinicController {
   constructor(private readonly clinicService: ClinicService, private readonly patientArchive: PatientArchiveService) {}
+
+  @Post("documents/:documentId/file")
+  attachDocumentFile(@Param("documentId", new ParseUUIDPipe()) documentId: string, @Body() payload: { contentBase64?: string; mimeType?: string }, @Req() request: Request & { user?: AuthUser }) {
+    if (!request.user) return this.clinicService.forbidden();
+    return this.clinicService.attachDocumentFile(request.user, documentId, payload);
+  }
+
+  @Get("documents/:documentId/file")
+  async readDocumentFile(@Param("documentId", new ParseUUIDPipe()) documentId: string, @Req() request: Request & { user?: AuthUser }, @Res() response: Response) {
+    if (!request.user) return this.clinicService.forbidden();
+    const file = await this.clinicService.readDocumentFile(request.user, documentId);
+    response.setHeader("Content-Type", file.mimeType);
+    response.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(file.title)}`);
+    response.setHeader("Cache-Control", "private, no-store");
+    return response.send(file.content);
+  }
 
   /** Read-only context used by the web client after authentication is added. */
   @Get("context/:organizationId")
@@ -27,9 +44,9 @@ export class ClinicController {
   }
 
   @Put("context/:organizationId")
-  saveContext(@Param("organizationId", new ParseUUIDPipe()) organizationId: string, @Body() payload: unknown, @Req() request: Request & { user?: AuthUser }) {
-    if (!request.user?.isPlatformAdmin && !request.user?.permissions.includes(permissions.PATIENTS_WRITE)) return this.clinicService.forbidden();
-    if (request.user?.organizationId !== organizationId) return this.clinicService.forbidden();
+  async saveContext(@Param("organizationId", new ParseUUIDPipe()) organizationId: string, @Body() payload: unknown, @Req() request: Request & { user?: AuthUser }) {
+    if (!await this.clinicService.canWriteDocumentsFromDatabase(request.user, organizationId)) return this.clinicService.forbidden();
+    if (!request.user?.isPlatformAdmin && request.user?.organizationId !== organizationId) return this.clinicService.forbidden();
     const canEditOrganization = request.user.isPlatformAdmin || request.user.permissions.includes(permissions.ORGANIZATION_SETTINGS);
     return this.clinicService.saveContext(organizationId, payload, canEditOrganization, request.user);
   }

@@ -43,3 +43,24 @@ export function decryptField(value: string | null | undefined): string | null | 
   }
   throw new Error("Données médicales temporairement indisponibles.");
 }
+
+export function encryptBytes(value: Buffer): Buffer {
+  const key = keyFromEnv("MACLINIQUE_DATA_KEY");
+  if (!key) throw new Error("Service de protection des données indisponible.");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  return Buffer.concat([Buffer.from("MACLINIQUE_FILE_V1"), iv, cipher.update(value), cipher.final(), cipher.getAuthTag()]);
+}
+
+export function decryptBytes(value: Buffer): Buffer {
+  const marker = Buffer.from("MACLINIQUE_FILE_V1");
+  if (!value.subarray(0, marker.length).equals(marker)) throw new Error("Fichier médical chiffré invalide.");
+  const key = keyFromEnv("MACLINIQUE_DATA_KEY");
+  if (!key) throw new Error("Service de protection des données indisponible.");
+  const ivStart = marker.length;
+  const iv = value.subarray(ivStart, ivStart + 12);
+  const tag = value.subarray(value.length - 16);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(value.subarray(ivStart + 12, value.length - 16)), decipher.final()]);
+}

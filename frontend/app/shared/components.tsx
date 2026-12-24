@@ -166,7 +166,7 @@ export function SelectMenu(props: SelectMenuProps) {
     event.stopPropagation();
     closeMenu();
   }}>
-    {name && values.map((value) => <input key={value} type="hidden" name={name} value={value} required={required} />)}
+    {name && values.filter(Boolean).map((value) => <input key={value} type="hidden" name={name} value={value} required={required} />)}
     <button ref={trigger} type="button" className="shared-select-trigger" aria-label={t(ariaLabel ?? "Sélectionner")} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? selectId : undefined} disabled={disabled} onClick={() => {
       if (open) closeMenu();
       else {
@@ -240,9 +240,10 @@ export function EditorUnavailable({ closeHref }: { closeHref: string }) {
   return <EditorDialog title="Fiche indisponible" closeHref={closeHref}><EmptyState>{t("Cette fiche n’est plus disponible dans les données de l’établissement.")}</EmptyState></EditorDialog>;
 }
 
-export function EditorForm({ closeHref, onSave, children, saveLabel = "Enregistrer", validateLabel }: {
+export function EditorForm({ closeHref, onSave, afterSave, children, saveLabel = "Enregistrer", validateLabel }: {
   closeHref: string;
   onSave?: (data: ClinicData, fields: FormData, validate: boolean) => ClinicData;
+  afterSave?: (data: ClinicData, fields: FormData) => Promise<void>;
   children: ReactNode;
   saveLabel?: string;
   validateLabel?: string;
@@ -267,13 +268,14 @@ export function EditorForm({ closeHref, onSave, children, saveLabel = "Enregistr
       setSaved(true);
       try {
         await clinic.flush();
+        if (afterSave) await afterSave(clinic.data, fields);
         setSuccess(t("Modifications enregistrées avec succès."));
         submitted.current = true;
         window.setTimeout(() => router.replace(closeHref, { scroll: false }), 700);
-      } catch {
+      } catch (cause) {
         submitted.current = false;
         setSaved(false);
-        setError(t("L’enregistrement a échoué. Vérifiez la connexion au serveur et réessayez."));
+        setError(cause instanceof Error && cause.message ? cause.message : t("L’enregistrement a échoué. Vérifiez la connexion au serveur et réessayez."));
       }
     }
   }

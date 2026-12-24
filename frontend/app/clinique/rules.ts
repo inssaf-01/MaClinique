@@ -272,13 +272,15 @@ export function addStockMovement(data: ClinicData, itemId: string, direction: st
   };
 }
 
-export function addDocument(data: ClinicData, input: Omit<DocumentReference, "id" | "createdAt">): ClinicData {
+export function addDocument(data: ClinicData, input: Omit<DocumentReference, "id" | "createdAt"> & { id?: string }): ClinicData {
   const title = input.title.trim();
   check(title, "Renseignez le titre du document.");
-  check(Object.hasOwn(documentTypes, input.type), "Sélectionnez un type de document.");
-  getRecord(data.consultations, input.consultationId);
+  // Les types viennent du référentiel en base (data.documentTypes), pas
+  // uniquement de l'ancien catalogue statique du frontend.
+  check(Boolean(input.type) && (data.documentTypes.some((option) => option.code === input.type) || Object.hasOwn(documentTypes, input.type)), "Sélectionnez un type de document.");
+  if (input.consultationId) getRecord(data.consultations, input.consultationId);
 
-  const document = { ...input, title, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
+  const document = { ...input, title, id: input.id ?? crypto.randomUUID(), createdAt: new Date().toISOString() };
   return { ...data, documents: [...data.documents, document] };
 }
 

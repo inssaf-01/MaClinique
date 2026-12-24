@@ -271,6 +271,30 @@ button[title="Désarchiver"]::after { content: "↩"; display: inline-block; fon
 /* Les dossiers contiennent souvent plusieurs rendez-vous et des notes longues. */
 .editor-dialog.dossier-dialog { width: min(1040px, calc(100vw - 32px)); }
 .editor-dialog.medical-note-dialog { width: min(880px, calc(100vw - 32px)); }
+.editor-dialog:has(.document-view-layout) { width: min(1180px, calc(100vw - 32px)); max-height: min(900px, calc(100dvh - 24px)); }
+.document-view-layout { display: grid; grid-template-columns: minmax(250px, 310px) minmax(0, 1fr); gap: 22px; align-items: stretch; }
+.document-info-panel { display: grid; align-content: start; gap: 18px; padding: 18px; border: 1px solid #dce8ee; border-radius: 14px; background: #f7fbfc; }
+.document-info-eyebrow { color: #527086; font-size: 12px; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; }
+.document-confidentiality { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 12px; border: 1px solid #b8d9d5; background: #eaf8f5; color: #075f5b; }
+.document-confidentiality.is-public { border-color: #bfd5e7; background: #eef7ff; color: #16577e; }
+.document-confidentiality strong, .document-confidentiality small { display: block; }
+.document-confidentiality small { margin-top: 3px; color: currentColor; font-size: 11px; line-height: 1.35; }
+.document-status-dot { width: 9px; height: 9px; flex: 0 0 9px; margin-top: 4px; border-radius: 50%; background: #07877f; box-shadow: 0 0 0 4px #07877f1c; }
+.is-public .document-status-dot { background: #2684bd; box-shadow: 0 0 0 4px #2684bd1c; }
+.document-info-panel .record-details { gap: 16px; }
+.document-info-panel .record-details div { display: block; }
+.document-info-panel .record-details dt { margin-bottom: 4px; font-size: 12px; font-weight: 700; }
+.document-info-panel .record-details dd { line-height: 1.4; }
+.document-preview-panel { min-width: 0; min-height: 560px; display: grid; place-items: stretch; overflow: hidden; border: 1px solid #dce8ee; border-radius: 14px; background: #202426; }
+.document-preview-content { position: relative; width: 100%; height: 100%; min-height: 560px; display: grid; }
+.document-preview-panel .document-preview-frame { width: 100%; height: 100%; min-height: 560px; border: 0; }
+.document-preview-panel .document-preview-image { width: 100%; height: 100%; max-height: 700px; object-fit: contain; background: #202426; }
+.document-preview-panel .form-note, .document-preview-panel .form-error { align-self: center; justify-self: center; padding: 24px; }
+.document-fullscreen-button { position: absolute; z-index: 2; top: 12px; right: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid #ffffff40; border-radius: 8px; background: #172126d9; color: #fff; font-size: 12px; cursor: pointer; }
+.document-fullscreen-button:hover { background: #087a76; }
+.document-preview-content:fullscreen { padding: 24px; background: #202426; }
+.document-preview-content:fullscreen .document-preview-frame { height: calc(100vh - 48px); }
+.document-preview-content:fullscreen .document-preview-image { max-height: calc(100vh - 48px); }
 .editor-dialog.operation-dialog { width: min(920px, calc(100vw - 32px)); max-height: min(900px, calc(100dvh - 24px)); overflow: hidden; }
 .operation-dialog .operation-editor-intro { margin: 16px 28px 0; padding: 16px 18px; border-radius: 14px; }
 .operation-dialog .editor-form { max-height: calc(100dvh - 185px); overflow-y: auto; gap: 14px; padding: 18px 28px 82px; }
@@ -395,6 +419,30 @@ html.dark-mode .dossier-operation-state { color: #b8f2e8; background: #1d504f; }
 .record-details div { display: grid; grid-template-columns: 85px minmax(0, 1fr); gap: 8px; }
 .record-details dt { color: #526a7e; }
 .record-details dd { margin: 0; font-weight: 650; }
+.dossier-documents-list { display: grid; gap: 10px; }
+.dossier-document-card { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid #dbe8ee; border-radius: 12px; background: #fff; color: inherit; text-decoration: none; transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.dossier-document-entry .dossier-document-card { width: 100%; text-align: left; cursor: pointer; font: inherit; }
+.dossier-document-card:hover { border-color: #8bc8c3; box-shadow: 0 8px 20px #17385212; transform: translateY(-1px); }
+.dossier-document-icon { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 10px; background: #e8f6f4; color: #087a76; font-size: 11px; font-weight: 800; letter-spacing: .03em; }
+.dossier-document-card > span:nth-child(2) { min-width: 0; }
+.dossier-document-card strong, .dossier-document-card small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dossier-document-card strong { color: #173852; font-size: 14px; }
+.dossier-document-card small { margin-top: 5px; color: #6a8191; font-size: 12px; }
+.dossier-document-open { color: #087a76; font-size: 13px; font-weight: 750; white-space: nowrap; }
+.dossier-section-heading .section-description { margin: 4px 0 0; color: #6a8191; font-size: 13px; }
+.dossier-inline-preview { margin: 0 8px 8px; height: min(560px, 65vh); overflow: hidden; border: 1px solid #dbe8ee; border-radius: 10px; background: #202426; }
+.dossier-inline-preview iframe, .dossier-inline-preview img { width: 100%; height: 100%; border: 0; object-fit: contain; }
+.dossier-inline-preview-loading { padding: 18px; color: #6a8191; font-size: 13px; }
+
+@media (max-width: 720px) {
+  .editor-dialog:has(.document-view-layout) { max-height: calc(100dvh - 16px); }
+  .document-view-layout { grid-template-columns: 1fr; gap: 14px; }
+  .document-preview-panel, .document-preview-panel .document-preview-frame { min-height: 420px; }
+}
+
+@media (max-width: 480px) {
+  .document-preview-panel, .document-preview-panel .document-preview-frame { min-height: 320px; }
+}
 
 @media (max-width: 720px) {
   .sidebar { visibility: hidden; }
@@ -447,6 +495,9 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .editor-dialog, .admin-modal { width: calc(100vw - 24px); max-width: calc(100vw - 24px); }
   .editor-heading { gap: 10px; }
   .editor-heading h2 { min-width: 0; font-size: 18px; }
+  .dossier-document-card { grid-template-columns: 38px minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .dossier-document-icon { width: 38px; height: 38px; }
+  .dossier-document-open { grid-column: 2; }
   .dossier-summary, .dossier-grid { padding-left: 16px; padding-right: 16px; }
   .calendar-day { min-height: 54px; padding: 6px; }
   .calendar-day small { font-size: 9px; }

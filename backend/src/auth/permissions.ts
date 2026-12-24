@@ -5,6 +5,8 @@ export const permissions = {
   APPOINTMENTS_WRITE: "appointments:write",
   CONSULTATIONS_READ: "consultations:read",
   CONSULTATIONS_WRITE: "consultations:write",
+  DOCUMENTS_READ: "documents:read",
+  DOCUMENTS_WRITE: "documents:write",
   PRESCRIPTIONS_WRITE: "prescriptions:write",
   OPERATIONS_READ: "operations:read",
   OPERATIONS_WRITE: "operations:write",

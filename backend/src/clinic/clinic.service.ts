@@ -2,31 +2,71 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { isUUID } from "class-validator";
 import { permissions } from "../auth/permissions";
 import { PrismaService } from "../prisma/prisma.service";
-import { decryptField, encryptField, hashField } from "../security/field-encryption";
+import { decryptBytes, decryptField, encryptBytes, encryptField, hashField } from "../security/field-encryption";
 import { replaceOrganizationCountries } from "../prisma/organization-countries";
 import type { AuthUser } from "../auth/auth.types";
 import { activeAppointments, activeOperations, assertPortalAppointmentAvailable, clinicDateTime, lockSchedule, slotFields } from "./schedule";
 
 function canAccessDocuments(user: AuthUser | undefined, organizationId: string, write = false) {
-  if (!user || user.isPlatformAdmin || user.organizationId !== organizationId) return false;
-  if (user.roles.includes("DOCTOR") && !user.roles.includes("ADMIN") && !user.doctorId) return false;
-  return user.permissions.includes(permissions.CONSULTATIONS_WRITE)
-    || (!write && user.permissions.includes(permissions.CONSULTATIONS_READ));
+  // Un administrateur plateforme peut intervenir dans l'établissement actif
+  // sélectionné par la session. Les autres comptes restent strictement
+  // limités à leur établissement et à leurs permissions persistées.
+  if (!user || (!user.isPlatformAdmin && user.organizationId !== organizationId)) return false;
+  if (user.isPlatformAdmin) return true;
+  if (write) return user.permissions.includes(permissions.DOCUMENTS_WRITE);
+  return user.permissions.includes(permissions.DOCUMENTS_READ) || user.permissions.includes(permissions.DOCUMENTS_WRITE);
 }
 
 function parseDocument(value: unknown) {
-  const { id, consultationId, title, type } = (value ?? {}) as Record<string, unknown>;
-  if (typeof id !== "string" || !isUUID(id) || typeof consultationId !== "string" || !isUUID(consultationId)
+  const { id, consultationId, patientId, doctorId, title, type, storageKey, mimeType, sizeBytes, checksum, isPrivate } = (value ?? {}) as Record<string, unknown>;
+  if (typeof id !== "string" || !isUUID(id) || (consultationId !== undefined && consultationId !== "" && (typeof consultationId !== "string" || !isUUID(consultationId))) || (patientId !== undefined && (typeof patientId !== "string" || !isUUID(patientId))) || (doctorId !== undefined && (typeof doctorId !== "string" || !isUUID(doctorId)))
     || typeof title !== "string" || !title.trim() || title.trim().startsWith("enc:v1:")
-    || typeof type !== "string" || !["PRESCRIPTION", "RESULT", "REPORT", "OTHER"].includes(type)) {
+    || typeof type !== "string" || !/^[A-Z][A-Z0-9_]{1,60}$/.test(type)) {
     throw new BadRequestException("Référence de document invalide.");
   }
-  return { id, consultationId, title: title.trim(), type };
+  if (storageKey !== undefined && (typeof storageKey !== "string" || storageKey.length > 500)) throw new BadRequestException("Emplacement du document invalide.");
+  if (mimeType !== undefined && (typeof mimeType !== "string" || mimeType.length > 120)) throw new BadRequestException("Type MIME invalide.");
+  if (sizeBytes !== undefined && (!Number.isInteger(sizeBytes) || Number(sizeBytes) < 0 || Number(sizeBytes) > 100 * 1024 * 1024)) throw new BadRequestException("Taille de document invalide.");
+  if (isPrivate !== undefined && typeof isPrivate !== "boolean") throw new BadRequestException("Confidentialité du document invalide.");
+  return { id, consultationId: consultationId ? consultationId as string : undefined, patientId: patientId as string | undefined, doctorId: doctorId as string | undefined, title: title.trim(), type, storageKey: storageKey as string | undefined, mimeType: mimeType as string | undefined, sizeBytes: sizeBytes as number | undefined, checksum: checksum as string | undefined, isPrivate: isPrivate as boolean | undefined };
 }
 
 @Injectable()
 export class ClinicService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async canWriteDocumentsFromDatabase(user: AuthUser | undefined, organizationId: string) {
+    if (!user) return false;
+    if (user.isPlatformAdmin) return true;
+    if (user.organizationId !== organizationId) return false;
+    const memberships = await this.prisma.organizationMember.findMany({
+      where: { userId: user.userId, organizationId, active: true },
+      select: { role: true, roleId: true },
+    });
+    if (!memberships.length) return false;
+    const links = memberships.map((membership) => membership.roleId
+      ? { organizationRoleId: membership.roleId }
+      : { role: membership.role });
+    const permission = await (this.prisma as any).rolePermission.findFirst({
+      where: {
+        OR: links,
+        permission: { code: permissions.DOCUMENTS_WRITE, isActive: true },
+      },
+      select: { id: true },
+    });
+    return Boolean(permission);
+  }
+
+  async canReadDocumentsFromDatabase(user: AuthUser | undefined, organizationId: string) {
+    if (!user) return false;
+    if (user.isPlatformAdmin) return true;
+    if (user.organizationId !== organizationId) return false;
+    const memberships = await this.prisma.organizationMember.findMany({ where: { userId: user.userId, organizationId, active: true }, select: { role: true, roleId: true } });
+    if (!memberships.length) return false;
+    const links = memberships.map((membership) => membership.roleId ? { organizationRoleId: membership.roleId } : { role: membership.role });
+    const permission = await (this.prisma as any).rolePermission.findFirst({ where: { OR: links, permission: { code: { in: [permissions.DOCUMENTS_READ, permissions.DOCUMENTS_WRITE] }, isActive: true } }, select: { id: true } });
+    return Boolean(permission);
+  }
 
   // The web client uses the context for the dashboard and the current agenda.
   // Keeping the complete medical history in this response makes the browser
@@ -108,6 +148,7 @@ export class ClinicService {
     const countries = await this.prisma.country.findMany({ where: { OR: [{ isActive: true }, { organizations: { some: { organizationId } } }] }, orderBy: { name: "asc" } });
     const organizationCountries = await (this.prisma as any).organizationCountry.findMany({ where: { organizationId }, include: { country: true }, orderBy: { country: { name: "asc" } } });
     const prescriptionParameters = await this.prisma.parameter.findMany({ where: { organizationId: null, isActive: true, category: { in: ["DOSAGE_UNIT", "PRESCRIPTION_FREQUENCY", "PRESCRIPTION_DURATION"] as any } }, orderBy: [{ category: "asc" }, { sortOrder: "asc" }, { label: "asc" }] });
+    const documentTypeParameters = await this.prisma.parameter.findMany({ where: { organizationId: null, isActive: true, category: "DOCUMENT_TYPE" as any }, orderBy: [{ sortOrder: "asc" }, { label: "asc" }] });
 
     // Un médecin simple ne voit que son périmètre. Un administrateur
     // d'établissement qui possède aussi le rôle médecin conserve la vue globale.
@@ -128,10 +169,13 @@ export class ClinicService {
     const visibleRecords = scopedDoctorId ? activeRecords.filter((record) => record.doctorId === scopedDoctorId) : activeRecords;
     const visibleAppointments = scopedDoctorId ? activeAppointments.filter((entry) => entry.doctorId === scopedDoctorId || teamAppointmentIds.has(entry.id)) : activeAppointments;
     const visibleConsultations = scopedDoctorId ? activeConsultations.filter((entry) => entry.doctorId === scopedDoctorId) : activeConsultations;
-    const documents = canAccessDocuments(user, organizationId) && visibleConsultations.length
+    const documents = canAccessDocuments(user, organizationId)
       ? await this.prisma.documentReference.findMany({
-          where: { consultationId: { in: visibleConsultations.map(({ id }) => id) } },
+          where: { organizationId, ...(scopedDoctorId ? { OR: [{ doctorId: scopedDoctorId }, { isPrivate: false }] } : {}) },
           orderBy: { createdAt: "asc" },
+          // Ne jamais charger le PDF/image dans le contexte de la page :
+          // le binaire est récupéré uniquement lors de la consultation.
+          select: { id: true, consultationId: true, patientId: true, doctorId: true, title: true, type: true, mimeType: true, sizeBytes: true, checksum: true, isPrivate: true, createdAt: true },
         })
       : [];
     const visibleOperations = scopedDoctorId ? activeOperations.filter((entry) => entry.responsibleDoctorId === scopedDoctorId || teamOperationIds.has(entry.id)) : activeOperations;
@@ -151,6 +195,7 @@ export class ClinicService {
       nurses: nurseUsers.map((nurse) => ({ id: nurse.id, name: nurse.user.displayName })),
       medications: medications.map((medication: any) => ({ id: medication.id, name: medication.name, form: medication.form ?? "", strength: medication.strength ?? "", countryId: medication.countryId ?? "", countryName: medication.country?.name ?? "" })),
       prescriptionParameters: prescriptionParameters.map((parameter) => ({ category: parameter.category, code: parameter.code, label: parameter.label, labelEn: (parameter as any).labelEn ?? null })),
+      documentTypes: documentTypeParameters.map((parameter) => ({ code: parameter.code, label: parameter.label, labelEn: (parameter as any).labelEn ?? null })),
       departments: organization.departments.map((department) => ({ id: department.id, name: department.name })),
       rooms: organization.rooms.map((room) => ({ id: room.id, code: room.code || `ROOM-${room.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`, name: room.name, type: room.type, isOperatingRoom: room.isOperatingRoom, isActive: room.isActive })),
       patients: visiblePatientLinks.map((link) => mapPatient({ ...link, isArchived: (link as any).isArchived })),
@@ -161,13 +206,35 @@ export class ClinicService {
       operations: visibleOperations.map((operation) => ({ ...slotFields(operation.scheduledStart, operation.scheduledEnd), id: operation.id, appointmentId: operation.appointmentId ?? "", patientId: operation.patientId, responsibleDoctorId: operation.responsibleDoctorId, departmentId: operation.departmentId ?? "", teamIds: operation.team.map((entry) => entry.nurseId ?? entry.doctorId ?? ""), title: decryptField(operation.title) ?? "", indication: decryptField(operation.indication) ?? "", report: decryptField(operation.report) ?? "", status: operation.status, roomId: operation.roomId ?? "" })),
       inventory: organization.inventoryItems.map((item) => ({ id: item.id, name: item.name, type: item.type, unit: item.unit })),
       stockMovements: stockLots.flatMap((lot) => lot.movements.length ? lot.movements.map((movement) => ({ id: movement.id, itemId: lot.inventoryItemId ?? "", deltaInThousandths: Number(movement.quantity) * (movement.type === "OUTBOUND" || movement.type === "RESERVATION" ? -1000 : 1000), reason: movement.reason ?? "", createdAt: movement.createdAt.toISOString() })) : [{ id: `lot-${lot.id}`, itemId: lot.inventoryItemId ?? "", deltaInThousandths: Number(lot.quantity) * 1000, reason: "Stock initial", createdAt: new Date().toISOString() }]),
-      documents: documents.map(({ id, consultationId, title, type, createdAt }) => ({
-        id, consultationId, title: decryptField(title), type, createdAt: createdAt.toISOString(),
+      documents: documents.map(({ id, consultationId, patientId, doctorId, title, type, mimeType, sizeBytes, checksum, isPrivate, createdAt }) => ({
+        id, consultationId, patientId, doctorId, title: decryptField(title), type, mimeType: mimeType ?? "", sizeBytes: sizeBytes ?? 0, checksum: checksum ?? "", isPrivate, createdAt: createdAt.toISOString(),
       })),
     };
   }
 
   forbidden(): never { throw new ForbiddenException("Accès refusé pour cet établissement."); }
+
+  async attachDocumentFile(user: AuthUser, documentId: string, input: { contentBase64?: string; mimeType?: string }) {
+    if (!input?.contentBase64 || typeof input.contentBase64 !== "string") throw new BadRequestException("Fichier manquant.");
+    const content = Buffer.from(input.contentBase64.replace(/^data:[^;]+;base64,/, ""), "base64");
+    if (!content.length || content.length > 50 * 1024 * 1024) throw new BadRequestException("Le fichier doit faire moins de 50 Mo.");
+    // L'établissement de référence est celui du document créé, pas forcément
+    // celui présent dans le JWT (notamment pour un administrateur plateforme
+    // ou après un changement d'établissement).
+    const document = await this.prisma.documentReference.findUnique({ where: { id: documentId }, select: { id: true, organizationId: true, doctorId: true, isPrivate: true } });
+    if (!document || !await this.canWriteDocumentsFromDatabase(user, document.organizationId)) this.forbidden();
+    if (!document || (!user.isPlatformAdmin && !user.roles.includes("ADMIN") && document.doctorId !== user.doctorId)) this.forbidden();
+    return this.prisma.documentReference.update({ where: { id: document.id }, data: { content: Buffer.from(encryptBytes(content)), mimeType: input.mimeType?.trim().slice(0, 120) || "application/octet-stream", sizeBytes: content.length }, select: { id: true, mimeType: true, sizeBytes: true } });
+  }
+
+  async readDocumentFile(user: AuthUser, documentId: string) {
+    if (!user.organizationId || !await this.canReadDocumentsFromDatabase(user, user.organizationId)) this.forbidden();
+    const document = await this.prisma.documentReference.findFirst({ where: { id: documentId, organizationId: user.organizationId }, select: { content: true, mimeType: true, title: true, doctorId: true, isPrivate: true } });
+    if (!document || !document.content) throw new NotFoundException("Fichier introuvable.");
+    const canSee = user.isPlatformAdmin || user.roles.includes("ADMIN") || document.doctorId === user.doctorId || (!document.isPrivate && user.roles.includes("DOCTOR"));
+    if (!canSee) this.forbidden();
+    return { content: decryptBytes(Buffer.from(document.content)), mimeType: document.mimeType ?? "application/octet-stream", title: decryptField(document.title) ?? "document" };
+  }
 
   async archivePatient(organizationId: string, patientId: string, archived: boolean) {
     const link = await this.prisma.patientOrganization.findUnique({ where: { patientId_organizationId: { patientId, organizationId } }, select: { patientId: true } });
@@ -201,15 +268,14 @@ export class ClinicService {
     await this.prisma.$transaction(async (tx) => {
       // Verify the persisted owner before applying any changes from the context.
       if (documents.length) {
-        if (!canAccessDocuments(user, organizationId, true)) this.forbidden();
-        const ids = [...new Set(documents.map(({ consultationId }) => consultationId))];
-        const allowed = await tx.consultation.count({ where: {
-          id: { in: ids }, organizationId, doctorId: scopedDoctorId,
-          patient: { organizations: { some: { organizationId, isArchived: false } } },
-        } });
-        if (allowed !== ids.length) this.forbidden();
+        if (!await this.canWriteDocumentsFromDatabase(user, organizationId)) this.forbidden();
+        const ids = [...new Set(documents.map(({ consultationId }) => consultationId).filter((id): id is string => Boolean(id)))];
+        const allowed = ids.length ? await tx.consultation.count({ where: { id: { in: ids }, organizationId, doctorId: scopedDoctorId } }) : 0;
+        if (ids.length && allowed !== ids.length) this.forbidden();
+        const consultations = ids.length ? await tx.consultation.findMany({ where: { id: { in: ids }, organizationId }, select: { id: true, patientId: true, doctorId: true } }) : [];
+        const consultationById = new Map(consultations.map((row) => [row.id, row]));
         await tx.documentReference.createMany({
-          data: documents.map((document) => ({ ...document, title: encryptField(document.title)! })),
+          data: documents.map((document) => { const owner = document.consultationId ? consultationById.get(document.consultationId) : undefined; const patientId = owner?.patientId ?? document.patientId; const doctorId = owner?.doctorId ?? document.doctorId; if (!patientId || !doctorId) this.forbidden(); return { ...document, organizationId, patientId, doctorId, title: encryptField(document.title)! }; }),
           skipDuplicates: true,
         });
       }

@@ -79,6 +79,9 @@ export type Consultation = {
   notes: string;
   diagnosis: string;
   createdAt: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  isPrivate?: boolean;
   validatedAt: string | null;
   status?: "DRAFT" | "VALIDATED" | "ARCHIVED";
   prescriptions?: Prescription[];
@@ -115,11 +118,17 @@ export type StockMovement = {
 
 export type DocumentReference = {
   id: string;
-  consultationId: string;
+  consultationId?: string;
+  patientId?: string;
+  doctorId?: string;
   title: string;
   type: keyof typeof documentTypes;
   createdAt: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  isPrivate?: boolean;
 };
+export type DocumentTypeOption = { code: string; label: string; labelEn?: string | null };
 
 type NamedRecord = { id: string; name: string };
 export type Country = NamedRecord & { code: string; isActive?: boolean };
@@ -133,6 +142,7 @@ export type ClinicData = {
   nurses: NamedRecord[];
   medications: Medication[];
   prescriptionParameters: PrescriptionParameter[];
+  documentTypes: DocumentTypeOption[];
   departments: NamedRecord[];
   rooms: (NamedRecord & { code?: string; isOperatingRoom: boolean; isActive?: boolean; type?: RoomType | string })[];
   patients: Patient[];
