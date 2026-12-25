@@ -26,7 +26,8 @@ const ids = {
 };
 
 const rolePermissionCodes: Record<string, string[]> = {
-  ADMIN: ["patients:read", "patients:write", "appointments:read", "appointments:write", "medical-records:read", "medical-records:write", "consultations:read", "consultations:write", "documents:read", "documents:write", "prescriptions:write", "operative-records:read", "operative-records:write", "operations:read", "operations:write", "stock:read", "stock:write", "staff:read", "staff:write", "organization:settings"],
+  ORGANIZATION_ADMIN: ["documents:read", "documents:write", "staff:read", "staff:write", "organization:settings"],
+  CABINET_ADMIN: ["patients:read", "patients:write", "appointments:read", "appointments:write", "medical-records:read", "medical-records:write", "consultations:read", "consultations:write", "documents:read", "documents:write", "prescriptions:read", "prescriptions:write", "operative-records:read", "operative-records:write", "operations:read", "operations:write", "staff:read", "staff:write"],
   DOCTOR: ["patients:read", "patients:write", "appointments:read", "appointments:write", "medical-records:read", "medical-records:write", "consultations:read", "consultations:write", "documents:read", "documents:write", "prescriptions:write", "operative-records:read", "operative-records:write", "operations:read", "operations:write", "stock:read"],
   NURSE: ["patients:read", "appointments:read", "operations:read"],
   SECRETARY: ["patients:read", "patients:write", "appointments:read", "appointments:write", "stock:read"],

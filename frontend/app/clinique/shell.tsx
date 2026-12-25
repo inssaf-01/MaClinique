@@ -169,7 +169,6 @@ export function ClinicShell({ children }: { children: ReactNode }) {
             {canReadClinical("appointments:read") && navItem("/", t("Tableau de bord"), LayoutDashboard)}
             {canReadClinical("appointments:read") && navItem("/agenda", t(clinicSections.agenda), CalendarDays)}
             {/* Menu temporairement masqué : la page reste disponible via son URL. */}
-            {canReadClinical("appointments:read") && navItem("/historiqueRdv", t(clinicSections.historiqueRdv), History)}
             {canReadClinical("patients:read") && navItem("/patients", t(clinicSections.patients), Users)}
             {!isNurse && canReadClinical("consultations:read") && navItem("/consultations", t(clinicSections.consultations), ClipboardList)}
           </nav>
@@ -183,7 +182,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
         </>}
 
         <div className="sidebar-bottom">
-          {(!isPlatformAdmin && isOrganizationAdmin && can("staff:write")) && navItem("/admin", t("Administration"), ShieldCheck)}
+          {(!isPlatformAdmin && roles.includes("ORGANIZATION_ADMIN") && can("staff:write")) && navItem("/admin", t("Administration"), ShieldCheck)}
           {(!isPlatformAdmin && !patientOnly && can("organization:settings")) && navItem("/parametres", t("Configuration établissement"), Settings2)}
           {session && <div className="sidebar-profile">
             <Link href="/profil" className="sidebar-profile-link" aria-label={`${session.user.name} · ${t("Modifier mon profil")}`} aria-current={pathname === "/profil" ? "page" : undefined} title={t("Modifier mon profil")} onClick={() => setSidebarOpen(false)}>

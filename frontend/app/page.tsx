@@ -6,6 +6,7 @@ import { PlatformDashboard } from "./platform/dashboard";
 import { EmptyState, StatusPill } from "./shared/components";
 import { useClinic } from "./clinique/clinic-provider";
 import { useLanguage } from "./i18n";
+import { useState } from "react";
 import { appointmentStatuses, bySchedule, clinicDay, formatDay, formatRecordedDate, patientName, recordName, type ClinicData } from "./clinique/model";
 import { isAppointmentScheduled, isOperationScheduled } from "./clinique/rules";
 import { getAuthSession } from "./auth-client";
@@ -59,6 +60,7 @@ const emptyClinicData: ClinicData = {
 
 function OrganizationAdminDashboard({ data, today }: { data: ClinicData; today: string }) {
   const { t } = useLanguage();
+  const [appointmentPeriod, setAppointmentPeriod] = useState<7 | 30 | 60>(7);
   const horizon = new Date(`${today}T23:59:59Z`); horizon.setUTCDate(horizon.getUTCDate() + 7);
   const upcoming = data.appointments.filter(entry => entry.date >= today && entry.date <= horizon.toISOString().slice(0, 10) && isAppointmentScheduled(entry.status));
   const todayAppointments = upcoming.filter(entry => entry.date === today);
@@ -69,7 +71,14 @@ function OrganizationAdminDashboard({ data, today }: { data: ClinicData; today: 
   const remainingToday = data.appointments.filter(entry => entry.date === today && unfinishedAppointment(entry)).length;
   const urgentToday = data.appointments.filter(entry => entry.date === today && entry.type === "URGENT" && unfinishedAppointment(entry)).length;
   const overdueAppointments = data.appointments.filter(entry => entry.date < today && unfinishedAppointment(entry)).length;
-  const doctorLoad = data.doctors.map(doctor => ({ ...doctor, count: upcoming.filter(entry => entry.doctorId === doctor.id).length })).sort((a, b) => b.count - a.count);
+  const appointmentTypes = ["CONSULTATION", "CONTROL", "FOLLOW_UP", "URGENT", "REMOTE", "OTHER"] as const;
+  const typeLabels: Record<string, string> = { CONSULTATION: t("Consultation"), CONTROL: t("Contrôle"), FOLLOW_UP: t("Suivi"), URGENT: t("Urgence"), REMOTE: t("À distance"), OTHER: t("Autre") };
+  const typeColors = ["#087f7b", "#4f8ecb", "#8064b8", "#d86666", "#d69b43", "#91a4ad"];
+  const periodEnd = new Date(`${today}T23:59:59Z`); periodEnd.setUTCDate(periodEnd.getUTCDate() + appointmentPeriod - 1);
+  const periodAppointments = data.appointments.filter(entry => entry.date >= today && entry.date <= periodEnd.toISOString().slice(0, 10) && isAppointmentScheduled(entry.status));
+  const appointmentTypeCounts = appointmentTypes.map(type => ({ type, count: periodAppointments.filter(entry => entry.type === type).length })).filter(entry => entry.count > 0);
+  const appointmentTotal = appointmentTypeCounts.reduce((sum, entry) => sum + entry.count, 0);
+  const pieStops = appointmentTypeCounts.reduce<{ stops: string[]; offset: number }>((result, entry, index) => { const end = result.offset + entry.count / appointmentTotal * 100; result.stops.push(`${typeColors[index]} ${result.offset}% ${end}%`); result.offset = end; return result; }, { stops: [], offset: 0 }).stops.join(", ");
   const recentConsultations = [...data.consultations].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
   const alerts = [
     overdueAppointments ? { tone: "red", icon: AlertTriangle, label: `${overdueAppointments} ${t("rendez-vous antérieur(s) non terminé(s)")}`, hint: t("À régulariser dans l’agenda"), href: "/agenda" } : null,
@@ -90,17 +99,14 @@ function OrganizationAdminDashboard({ data, today }: { data: ClinicData; today: 
       <MetricCard Icon={ClipboardList} label={t("Brouillons médicaux")} context={t("À valider")} value={drafts} tone="amber" href="/consultations" />
     </div>
     <div className="dashboard-grid organization-dashboard-grid">
-      <section className="panel">
-        <div className="panel-heading"><div><h2>{t("Charge des médecins")}</h2><small className="panel-caption">{t("Rendez-vous planifiés sur les 7 prochains jours")}</small></div><Activity size={17} className="panel-heading-icon" /></div>
-        {doctorLoad.length ? <div className="workload-list">{doctorLoad.map(doctor => <Link className="workload-row" href={`/agenda?medecin=${doctor.id}`} key={doctor.id}><span className="doctor-avatar">{doctor.name.split(" ").slice(-2).map(part => part[0]).join("")}</span><span><strong>{doctor.name}</strong><small>{doctor.specialty || t("Médecin")}</small></span><b>{doctor.count}<small>{t("RDV")}</small></b><ChevronRight size={16} /></Link>)}</div> : <EmptyState>{t("Aucun médecin enregistré.")}</EmptyState>}
-      </section>
-      <section className="panel">
+      <section className="panel items-review-panel">
         <div className="panel-heading"><h2>{t("Points d’attention")}</h2><AlertTriangle size={17} className="panel-heading-icon" /></div>
         {alerts.length ? <div className="dashboard-alerts">{alerts.map(({ tone, icon: Icon, label, hint, href }) => <Link className={`dashboard-alert ${tone}`} href={href} key={label}><Icon size={17} /><span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={16} /></Link>)}</div> : <div className="dashboard-success"><CheckCircle2 size={20} /><span><strong>{t("Aucun point critique")}</strong><small>{t("L’activité de l’établissement est à jour.")}</small></span></div>}
       </section>
+      <section className="panel today-overview-panel"><div className="panel-heading"><div><h2>{t("Vue d’ensemble du jour")}</h2><small className="panel-caption">{t("Prochains rendez-vous et activité")}</small></div><Link className="quiet-button" href="/agenda">{t("Ouvrir l’agenda")} <ChevronRight size={15} /></Link></div>{todayAppointments.length ? <div className="today-appointments">{todayAppointments.slice(0, 4).map(entry => <Link className="today-appointment-row" href={`/agenda?patient=${entry.patientId}`} key={entry.id}><strong>{entry.startTime}</strong><span><b>{patientName(data.patients, entry.patientId)}</b><small>{recordName(data.doctors, entry.doctorId)} · {entry.reason || t("Rendez-vous")}</small></span><span className={`status-dot ${entry.status === "CONFIRMED" ? "success" : "warning"}`} /></Link>)}</div> : <div className="dashboard-success"><CalendarDays size={20} /><span><strong>{t("Aucun rendez-vous aujourd’hui")}</strong><small>{t("La journée est libre pour le moment.")}</small></span></div>}</section>
     </div>
     <div className="bottom-grid">
-      <section className="panel"><div className="panel-heading"><h2>{t("Dernières consultations")}</h2><Link className="quiet-button" href="/consultations">{t("Tout voir")} <ChevronRight size={16} /></Link></div>{recentConsultations.length ? <ul className="management-list">{recentConsultations.map(entry => <li key={entry.id}><span className="list-icon blue"><ClipboardList size={15} /></span><span><strong>{patientName(data.patients, entry.patientId)}</strong><small>{recordName(data.doctors, entry.doctorId)} · {formatRecordedDate(entry.createdAt)}</small></span><span className={`status-dot ${entry.status === "VALIDATED" ? "success" : "warning"}`} /></li>)}</ul> : <EmptyState>{t("Aucune consultation récente.")}</EmptyState>}</section>
+      <section className="panel appointment-types-panel"><div className="panel-heading"><div><h2>{t("Répartition des rendez-vous")}</h2><small className="panel-caption">{t("Par type de rendez-vous")}</small></div><select className="dashboard-period-select" value={appointmentPeriod} onChange={event => setAppointmentPeriod(Number(event.target.value) as 7 | 30 | 60)}><option value="7">{t("7 jours")}</option><option value="30">{t("30 jours")}</option><option value="60">{t("2 mois")}</option></select></div>{appointmentTotal ? <div className="appointment-pie-layout"><div className="appointment-pie" style={{ background: `conic-gradient(${pieStops})` }}><div><strong>{appointmentTotal}</strong><small>{t("RDV")}</small></div></div><div className="appointment-pie-legend">{appointmentTypeCounts.map((entry, index) => <Link href={`/agenda?type=${entry.type}`} key={entry.type}><i style={{ background: typeColors[index] }} /><span>{typeLabels[entry.type]}</span><b>{entry.count}</b></Link>)}</div></div> : <EmptyState>{t("Aucun rendez-vous sur la période.")}</EmptyState>}</section>
       <section className="panel"><div className="panel-heading"><h2>{t("Actions de gestion")}</h2></div><div className="quick-actions"><QuickAction Icon={Users} label={t("Ajouter un patient")} href="/patients?nouveau=1" /><QuickAction Icon={UserRound} label={t("Ajouter un professionnel")} href="/admin" /><QuickAction Icon={Activity} label={t("Voir l’activité")} href="/historiqueRdv" /></div></section>
     </div>
   </>;

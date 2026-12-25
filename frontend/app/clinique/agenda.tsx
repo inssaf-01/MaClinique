@@ -99,10 +99,8 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
   const selectedDoctorName = displayData?.doctors.find((entry) => entry.id === doctor)?.name;
   const date = day ?? selected?.date ?? today;
   // An explicitly selected date determines the period it belongs to.
-  const activePeriod = day && period !== "all" ? (day < today ? "past" : "upcoming") : period;
-  const historyStatuses = new Set(["COMPLETED", "NO_SHOW", "CANCELLED", "ARCHIVED"]);
+  const activePeriod = view === "calendar" ? "all" : day && period !== "all" ? (day < today ? "past" : "upcoming") : period;
   const filteredAppointments = displayData?.appointments
-    .filter((entry) => history ? historyStatuses.has(entry.status) : !historyStatuses.has(entry.status))
     .filter((entry) => activePeriod === "all" || (activePeriod === "past" ? entry.date < today : entry.date >= today))
     .filter((entry) => (!status || entry.status === status) && (!doctor || entry.doctorId === doctor) && (!type || entry.type === type) && matchesSearch(query, patientName(displayData?.patients ?? [], entry.patientId), entry.reason ?? "")) ?? [];
   const appointments = Array.from(new Map(
@@ -168,20 +166,14 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
 
   return (
     <>
-      <ModuleHeading title={history ? "Historique des rendez-vous" : "Agenda"} description={history ? "Rendez-vous terminés, annulés ou absences." : "Rendez-vous et suivi des arrivées."} action={history || !canCreateAppointments ? undefined : { href: `${href}?nouveau=1`, label: "Nouveau rendez-vous" }} />
+      <ModuleHeading title="Agenda" description="Rendez-vous à venir, passés et suivi des arrivées." action={!canCreateAppointments ? undefined : { href: `${href}?nouveau=1`, label: "Nouveau rendez-vous" }} />
       {clinic?.error && <p className="form-error" role="alert">{t(clinic.error)}</p>}
       {data ? (
         <section className="panel module-panel" aria-label={t("Rendez-vous")}>
           <div className={`module-toolbar agenda-toolbar agenda-toolbar-${view}`}>
             {view !== "calendar" && <div className="agenda-filter-section agenda-period-section">
-              <div className="agenda-section-heading">
-                <div>
-                  <span className="agenda-filter-section-title">{t("Quand ?")}</span>
-                  <small>{t("Choisissez la fenêtre à consulter")}</small>
-                </div>
-              </div>
               <div className="agenda-filter-row">
-                {view === "list" && <label className="agenda-filter-field"><span>{t("Période")}</span><SelectMenu className="period-select" ariaLabel={t("Filtrer par période")} value={activePeriod} onChange={(value) => selectPeriod(value as AgendaPeriod)} options={agendaPeriods.map(({ value, label }) => ({ value, label }))} /></label>}
+                {view === "list" && <label className="agenda-filter-field"><span>{t("Quand ?")}</span><SelectMenu className="period-select" ariaLabel={t("Quand ?")} value={activePeriod} onChange={(value) => selectPeriod(value as AgendaPeriod)} options={agendaPeriods.map(({ value, label }) => ({ value, label }))} /></label>}
                 <div className="agenda-filter-field"><span>{t("Date précise")}</span><div className="date-control">
                   <button type="button" className="round-button" aria-label="Jour précédent" onClick={() => selectDay(shiftDay(date, -1))}><ChevronLeft size={18} /></button>
                   <input type="date" aria-label="Filtrer par date" value={day ?? ""} onChange={(event) => { const value = event.target.value; if (!value || isClinicDay(value)) selectDay(value || undefined); }} />
@@ -294,7 +286,8 @@ function AvailableSlotsView({ data, doctor, initialDate }: { data: ClinicData; d
     }
     }
   }
-  const grouped = [...new Map(slots.map((slot) => [slot.date, slots.filter((entry) => entry.date === slot.date)])).entries()];
+  const uniqueSlots = [...new Map(slots.map((slot) => [`${slot.organizationId}-${slot.date}-${slot.start}-${slot.doctorId}`, slot])).values()];
+  const grouped = [...new Map(uniqueSlots.map((slot) => [slot.date, uniqueSlots.filter((entry) => entry.date === slot.date)])).entries()];
   return <section className="available-slots" aria-label={t("Créneaux disponibles")}>
     <div className="available-slots-hero">
       <div className="available-slots-hero-icon"><CalendarDays size={22} aria-hidden="true" /></div>

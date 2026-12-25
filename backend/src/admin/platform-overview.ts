@@ -86,7 +86,7 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
     GROUP BY kind, day`;
   const [accounts] = await tx.$queryRaw<Accounts[]>`
     WITH roles AS (
-      SELECT m."userId", bool_or(m.role = 'ADMIN') AS admin, bool_or(m.role = 'DOCTOR') AS doctor,
+      SELECT m."userId", bool_or(m.role = 'ORGANIZATION_ADMIN') AS admin, bool_or(m.role = 'DOCTOR') AS doctor,
              bool_or(m.active AND o."isActive") AS access
       FROM "OrganizationMember" m JOIN "Organization" o ON o.id = m."organizationId"
       GROUP BY m."userId"
@@ -99,12 +99,12 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
   const organizations = await tx.$queryRaw<Organization[]>`
     SELECT o.id, o.name, o."isActive" AS active, o."createdAt",
       count(DISTINCT m."userId")::float8 AS users,
-      (count(DISTINCT m."userId") FILTER (WHERE m.role = 'ADMIN'))::float8 AS admins
+      (count(DISTINCT m."userId") FILTER (WHERE m.role = 'ORGANIZATION_ADMIN'))::float8 AS admins
     FROM "Organization" o LEFT JOIN "OrganizationMember" m ON m."organizationId" = o.id AND m.active
     GROUP BY o.id ORDER BY o.name, o.id`;
   const reservationBreakdown = await tx.$queryRaw<ReservationBreakdown[]>`
     SELECT a."organizationId", o.name AS "organizationName", a."doctorId",
-      concat_ws(' ', u."firstName", u."lastName") AS "doctorName", a.type::text AS type,
+      u."displayName" AS "doctorName", a.type::text AS type,
       count(*)::float8 AS total,
       (count(*) FILTER (WHERE a."createdAt" BETWEEN ${start} AND ${asOf}))::float8 AS recent
     FROM "Appointment" a
@@ -112,7 +112,7 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
     JOIN "Doctor" d ON d.id = a."doctorId"
     JOIN "User" u ON u.id = d."userId"
     WHERE a."createdAt" IS NULL OR a."createdAt" <= ${asOf}
-    GROUP BY a."organizationId", o.name, a."doctorId", u."firstName", u."lastName", a.type`;
+    GROUP BY a."organizationId", o.name, a."doctorId", u."displayName", a.type`;
 
   const history = Array.from({ length: days * 2 }, (_, index) => ({
     date: new Date(+previousStart + index * dayMs).toISOString().slice(0, 10),

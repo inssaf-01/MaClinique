@@ -790,6 +790,7 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>("fr");
+  activeLanguage = language;
   useEffect(() => {
     const saved = window.localStorage.getItem("maclinique-language");
     const next: Language = saved === "en" ? "en" : "fr";

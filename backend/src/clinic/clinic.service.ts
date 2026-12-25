@@ -116,10 +116,10 @@ export class ClinicService {
           where: {
             OR: [
               { startsAt: { gte: todayStart, lte: appointmentTo } },
-              { startsAt: { gte: appointmentFrom, lt: todayStart }, status: { notIn: ["COMPLETED", "CANCELLED", "NO_SHOW"] } },
+              { startsAt: { lt: todayStart }, status: { in: ["COMPLETED", "CANCELLED", "NO_SHOW", "ARCHIVED"] } },
             ],
           },
-          include: { typeParameter: true }, orderBy: { startsAt: "asc" },
+          include: { typeParameter: true }, orderBy: { startsAt: "desc" }, take: 500,
         },
         consultations: false,
         operations: { include: { team: true }, orderBy: { scheduledStart: "asc" } },

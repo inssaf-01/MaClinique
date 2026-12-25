@@ -113,14 +113,6 @@ export function Breakdown({ data }: { data: Overview }) {
     const from = kinds.slice(0, i).reduce((amount, _, j) => amount + fraction(j), 0);
     return { from: from * 100, width: fraction(i) * 100 };
   });
-  const typeLabels: Record<string, string> = { CONSULTATION: text("Consultations", "Consultations"), OPERATION: text("Opérations", "Procedures"), FOLLOW_UP: text("Suivis", "Follow-ups"), CONTROL: text("Contrôles", "Check-ups"), URGENT: text("Urgences", "Urgent"), REMOTE: text("À distance", "Remote"), OTHER: text("Autres", "Other") };
-  const grouped = new Map<string, { doctor: string; organization: string; total: number; recent: number; types: Map<string, number> }>();
-  for (const row of data.reservationBreakdown ?? []) {
-    const key = row.organizationId + ":" + row.doctorId;
-    const item = grouped.get(key) ?? { doctor: row.doctorName || text("Médecin non renseigné", "Unnamed doctor"), organization: row.organizationName, total: 0, recent: 0, types: new Map() };
-    item.total += row.total; item.recent += row.recent; item.types.set(row.type, (item.types.get(row.type) ?? 0) + row.total); grouped.set(key, item);
-  }
-  const rows = [...grouped.values()].sort((a, b) => b.total - a.total).slice(0, 6);
   return <section className={s.panel}>
     <div className={s.panelHeading}>
       <h2>{text("Répartition des données", "Data breakdown")}</h2>
@@ -144,10 +136,5 @@ export function Breakdown({ data }: { data: Overview }) {
       </li>)}</ul>
     </div>
     <p className={s.note}>{data.volumes.documents === null ? text("Suivi des documents indisponible.", "Document tracking unavailable.") : recent ? text("Nouveaux enregistrements sur la période.", "New entries in this period.") : text("Enregistrements conservés, hors archives.", "Stored entries, excluding archives.")}</p>
-    <div className={s.distributionHeading}><h3>{text("Répartition des rendez-vous", "Reservation distribution")}</h3><small>{text("Par médecin, établissement et type", "By doctor, organization and type")}</small></div>
-    {rows.length ? <div className={s.distributionTable}>{rows.map(row => <div className={s.distributionRow} key={row.organization + row.doctor}>
-      <span><b>{row.doctor}</b><small>{row.organization}</small></span><strong>{number(recent ? row.recent : row.total)}</strong>
-      <em>{[...row.types.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([type, count]) => `${typeLabels[type] ?? type} ${number(count)}`).join(" · ")}</em>
-    </div>)}</div> : <p className={s.note}>{text("Aucun rendez-vous sur la période.", "No reservations in this period.")}</p>}
   </section>;
 }

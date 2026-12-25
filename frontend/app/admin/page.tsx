@@ -214,7 +214,7 @@ function AdminPageContent() {
     return () => request.abort();
   }, [session, dataVersion]);
   if (!session) return null;
-  if (!session.user.isPlatformAdmin && !(session.user.roles.includes("ADMIN") && session.user.permissions.includes("staff:write"))) return <section className="panel access-denied"><h1>{t("Administration")}</h1><p>{t("Cette section est réservée aux administrateurs autorisés.")}</p><Link className="secondary-button" href="/">{t("Retour")}</Link></section>;
+  if (!session.user.isPlatformAdmin && !(session.user.roles.includes("ORGANIZATION_ADMIN") && session.user.permissions.includes("staff:write"))) return <section className="panel access-denied"><h1>{t("Administration")}</h1><p>{t("Cette section est réservée aux administrateurs autorisés.")}</p><Link className="secondary-button" href="/">{t("Retour")}</Link></section>;
 
   function openModal(next: Modal) {
     setFormError(undefined);
@@ -718,7 +718,8 @@ function AdminPageContent() {
     {section === "permissions" && <>
       <section className="panel permissions-panel">
         <h2><ShieldCheck size={18} /> {t("Affecter les privilèges")}</h2>
-        <Field label="Rôle"><SelectMenu value={role} onChange={setRole} ariaLabel="Rôle" options={accountRoleOptions.filter((option) => option.value !== "PATIENT")} /></Field>
+        <Field label="Rôle"><SelectMenu value={role} onChange={setRole} ariaLabel="Rôle" options={accountRoleOptions.filter((option) => option.value !== "PATIENT").map((option) => ({ ...option, label: `${option.label} — rôle système` }))} /></Field>
+        <p className="form-note">Les rôles système sont prédéfinis par MaClinique. Les rôles personnalisés créés par l’établissement sont gérés séparément.</p>
         <div className="permission-checklist">{permissions.map((permission) => <label key={permission.id}>
           <input type="checkbox" checked={(rolePermissions[role] ?? []).includes(permission.code)} onChange={() => toggle(permission.code)} />
           <span><b>{t(permissionLabels[permission.code] ?? permission.label)}</b><small>{permission.code}</small></span>
