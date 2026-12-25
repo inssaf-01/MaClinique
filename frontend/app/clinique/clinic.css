@@ -542,7 +542,7 @@ html.dark-mode .dossier-operation-state { color: #b8f2e8; background: #1d504f; }
   .document-preview-panel, .document-preview-panel .document-preview-frame { min-height: 320px; }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   .sidebar { visibility: hidden; }
   .sidebar-open { visibility: visible; }
   .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 19; width: 100%; border: 0; background: #102a4352; }
@@ -575,6 +575,18 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .table-wrap { width: 100%; max-width: 100%; overscroll-behavior-inline: contain; scrollbar-width: thin; }
 .module-table th, .module-table td { overflow-wrap: normal; word-break: normal; }
 .module-table th { white-space: nowrap; }
+
+@media (max-width: 900px) {
+  .agenda-toolbar,
+  .agenda-toolbar-calendar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .agenda-period-section,
+  .agenda-criteria-section { grid-column: 1 / -1; }
+  .agenda-criteria-section .agenda-filter-primary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agenda-search-row { grid-template-columns: minmax(0, 1fr); }
+  .agenda-doctor-search { grid-template-columns: minmax(0, 1fr); }
+}
 
 @media (max-width: 720px) {
   .page-content { width: 100%; max-width: 100%; }
@@ -617,7 +629,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
 @media (max-width: 720px) {
   .available-slots-toolbar { min-width: 0; gap: 12px; }
   .available-slots-toolbar > * { min-width: 0; max-width: 100%; }
-  .available-slots-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .available-slots-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; box-sizing: border-box; }
   .available-slots-controls label, .available-filter, .available-filter-doctor { min-width: 0; width: 100%; }
   .available-slots-controls label:last-child { grid-column: 1 / -1; }
   .available-filter-menu, .available-filter-menu .shared-select-trigger { min-width: 0; width: 100%; }
@@ -741,13 +753,58 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .metric-context.blue { color: #4f81bc; }
 .metric-context.violet { color: #8061b3; }
 
+@media (max-width: 1050px) {
+  .metric-card::after { display: none; }
+}
+
 @media (max-width: 720px) {
   .dashboard-topbar { display: flex; }
-  .dashboard-grid { grid-template-columns: 1fr; }
+  .metric-card::after { display: none; }
+  .panel-heading { width: 100%; min-width: 0; flex-wrap: nowrap; align-items: flex-start; }
+  .panel-heading > div { min-width: 0; }
+  .panel-heading .quiet-button { flex: 0 0 auto; white-space: nowrap; }
+  .panel-caption { overflow-wrap: anywhere; }
+  .dashboard-grid,
+  .bottom-grid,
+  .organization-dashboard-grid,
+  .doctor-dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .organization-dashboard-grid .today-overview-panel,
+  .organization-dashboard-grid .items-review-panel { grid-column: auto; grid-row: auto; }
   .metric-card { min-height: 136px; padding: 14px; }
   .metric-label { margin-top: 0; }
-  .metric-card-bottom { align-items: flex-end; flex-direction: column; gap: 4px; }
-  .metric-context { align-self: flex-start; }
+  .metric-card-bottom { align-items: flex-start; flex-direction: row; gap: 6px; }
+  .metric-card-heading { gap: 7px; }
+  .metric-icon { width: 34px; height: 34px; }
+  .metric-label { max-width: 118px; }
+  .metric-context { align-self: flex-end; white-space: normal; text-align: right; }
+  .dashboard-alert,
+  .today-appointment-row,
+  .management-list li,
+  .workload-row,
+  .quick-action { box-sizing: border-box; min-width: 0; max-width: 100%; }
+  .dashboard-alert > span,
+  .today-appointment-row > span:nth-child(2),
+  .management-list li > span:nth-child(2),
+  .workload-row > span:nth-child(2) { min-width: 0; }
+  .dashboard-alert strong,
+  .dashboard-alert small,
+  .today-appointment-row b,
+  .today-appointment-row small,
+  .management-list strong,
+  .workload-row strong { overflow-wrap: anywhere; white-space: normal; }
+  .quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .appointment-row,
+  .today-appointment-row { min-width: 0; }
+  .appointment-info,
+  .today-appointment-row > span:nth-child(2) { min-width: 0; }
+  .appointment-info span,
+  .today-appointment-row small { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+}
+@media (max-width: 420px) {
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metric-card { min-height: 128px; }
+  .metric-card .metric-value { font-size: 26px; }
+  .quick-actions { grid-template-columns: 1fr; }
 }
 
 /* Opération : hiérarchie visuelle du formulaire et suivi de l’intervention */
@@ -1090,20 +1147,21 @@ html.dark-mode .dossier-tab-count { background: #1d504f; color: #b8f2e8; }
 html.dark-mode .dossier-tabs button:hover { color: #b8f2e8; background: #173b42; }
 html.dark-mode .dossier-tabs button.active { color: #d9fffa; background: #173b42; box-shadow: 0 2px 7px #00000030, 0 0 0 1px #3b8f87; }
 .available-slots { padding: 20px; }
-.available-slots-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 0 0 16px; }
+.available-slots-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; width: 100%; min-width: 0; box-sizing: border-box; padding: 0 0 16px; }
+.available-slots-toolbar > * { min-width: 0; }
 .available-slots-toolbar strong { color: #173852; font-size: 16px; }
-.available-slots-controls { display: flex; gap: 10px; }
+.available-slots-controls { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .available-slots-controls label { display: grid; gap: 5px; color: #526a7e; font-size: 11px; font-weight: 700; }
 .available-slots-controls select { min-height: 34px; padding: 6px 8px; border: 1px solid #cbd9e3; border-radius: 8px; background: #fff; color: #193950; font: inherit; }
 .available-filter { display: grid; gap: 5px; min-width: 92px; color: #526a7e; font-size: 11px; font-weight: 700; }
-.available-filter-doctor { min-width: 210px; }
+.available-filter-doctor { min-width: 0; }
 .available-filter-menu .shared-select-trigger { min-height: 34px; padding: 7px 10px; border-radius: 9px; font-size: 12px; }
 .available-filter-menu .shared-select-menu { min-width: 100%; }
 .available-room-count { margin-left: 6px; padding: 2px 6px; border-radius: 999px; color: #087a76; background: #e3f7f2; font-size: 8px; font-weight: 750; white-space: nowrap; }
 .compact-button { min-height: 30px; padding: 6px 10px; font-size: 11px; }
 html.dark-mode .available-slots-toolbar strong { color: #f0f7fa; }
 html.dark-mode .available-slots-controls select { background: #10232f; border-color: #3a5a6c; color: #dce9ef; }
-@media (max-width: 720px) { .available-slots-toolbar { flex-direction: column; } .available-slots-controls { width: 100%; } .available-slots-controls label { flex: 1; } }
+@media (max-width: 720px) { .available-slots-toolbar { width: 100%; flex-direction: column; } .available-slots-toolbar > div:first-child { width: 100%; } .available-slots-controls { width: 100%; } .available-slots-controls label { flex: 1; } }
 @media (max-width: 1200px) {
   .agenda-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
   .agenda-period-section, .agenda-criteria-section { grid-column: 1 / -1; }
@@ -1194,6 +1252,14 @@ html.dark-mode .dossier-section-heading .search-field input::placeholder { color
 html.dark-mode .dossier-appointments-filter .search-field svg,
 html.dark-mode .dossier-section-heading .search-field svg { color: #9db6c3; }
 @media (max-width: 620px) { .available-slots-hero { align-items: flex-start; flex-wrap: wrap; padding: 18px; } .available-slots-total { margin-left: 62px; } .available-slots { padding: 14px; } .available-slots-hero { margin: -14px -14px 16px; } .available-day-date { flex-direction: column; gap: 2px; } }
+@media (max-width: 480px) {
+  .available-slots-toolbar,
+  .available-slots-controls,
+  .available-filter,
+  .available-filter-menu,
+  .available-filter-menu .shared-select-trigger { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+  .available-slots-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .portal-stack, .portal-panel, .portal-form { display: grid; gap: 16px; min-width: 0; }
 .portal-stack { margin-bottom: 16px; }
 .portal-panel { padding: 20px; }
