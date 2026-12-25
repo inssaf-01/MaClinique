@@ -6,6 +6,8 @@
     "start:dev": "nest start --watch",
     "prebuild": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "nest build",
+    "test": "node -r ts-node/register --test test/*.test.ts",
+    "test:postgres": "node scripts/test-postgres.cjs",
     "start": "node dist/src/main.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",

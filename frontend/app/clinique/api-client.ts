@@ -30,15 +30,46 @@ export async function fetchClinicContexts(): Promise<ClinicData[]> {
   return response.json() as Promise<ClinicData[]>;
 }
 
+export async function fetchAppointments(query: Record<string, string | undefined>) {
+  const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
+  const response = await authenticatedFetch(apiBase, `/clinic/appointments?${params.toString()}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`API appointments (${response.status})`);
+  return response.json() as Promise<{ items: ClinicData["appointments"]; page: number; limit: number; total: number; totalPages: number }>;
+}
+
+export async function fetchDocuments(query: Record<string, string | undefined>) {
+  const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
+  const response = await authenticatedFetch(apiBase, `/clinic/documents?${params.toString()}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`API documents (${response.status})`);
+  return response.json() as Promise<{ items: ClinicData["documents"]; page: number; limit: number; total: number; totalPages: number }>;
+}
+
+export async function fetchPatients(query: Record<string, string | undefined>) {
+  const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
+  const response = await authenticatedFetch(apiBase, `/clinic/patients?${params.toString()}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`API patients (${response.status})`);
+  return response.json() as Promise<{ items: ClinicData["patients"]; page: number; limit: number; total: number; totalPages: number }>;
+}
+
+export async function fetchMedicalRecord(patientId: string) {
+  const response = await authenticatedFetch(apiBase, `/clinic/patients/${patientId}/medical-record`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`API medical record (${response.status})`);
+  return response.json() as Promise<{ patient: ClinicData["patients"][number]; appointments: ClinicData["appointments"]; consultations: ClinicData["consultations"]; operations: ClinicData["operations"]; documents: ClinicData["documents"] }>;
+}
+
 export async function persistClinicContext(data: ClinicData, previous: ClinicData, countriesChanged: boolean) {
   if (!isClinicApiConfigured()) return;
   const session = getAuthSession();
   const organizationId = data.organization.id || session?.user.organizationId || configuredOrganizationId;
-  const { organization, ...context } = data;
-  const existingDocumentIds = new Set(previous.documents.map(({ id }) => id));
+  const { organization } = data;
   const payload = {
-    ...context,
-    documents: data.documents.filter(({ id }) => !existingDocumentIds.has(id))
+    patients: changedRows(data.patients, previous.patients),
+    consultations: changedRows(data.consultations, previous.consultations),
+    rooms: changedRows(data.rooms, previous.rooms),
+    medications: changedRows(data.medications, previous.medications),
+    inventory: changedRows(data.inventory, previous.inventory),
+    stockMovements: changedRows(data.stockMovements, previous.stockMovements),
+    documents: changedRows(data.documents, previous.documents)
       // Le backend doit connaître le propriétaire médical du document pour
       // appliquer les règles de confidentialité et d'établissement.
       .map(({ id, consultationId, patientId, doctorId, title, type, isPrivate }) => ({
@@ -48,14 +79,22 @@ export async function persistClinicContext(data: ClinicData, previous: ClinicDat
     operations: changedRows(data.operations, previous.operations),
     organization: countriesChanged ? organization : undefined,
   };
-  const response = await authenticatedFetch(apiBase, `/clinic/context/${organizationId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  const body = JSON.stringify(payload);
+  const replayKeys = persistClinicContextReplayKeys;
+  if (!replayKeys.has(body)) {
+    replayKeys.set(body, crypto.randomUUID());
+    if (replayKeys.size > 100) replayKeys.delete(replayKeys.keys().next().value as string);
+  }
+  const response = await authenticatedFetch(apiBase, `/clinic/context/${organizationId}`, { method: "PUT", headers: { "content-type": "application/json", "Idempotency-Key": replayKeys.get(body)! }, body });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(typeof body?.message === "string" ? body.message : "La modification n’a pas pu être enregistrée dans PostgreSQL.");
   }
 }
 
+const persistClinicContextReplayKeys = new Map<string, string>();
+
 function changedRows<T extends { id: string }>(current: T[], previous: T[]) {
   const previousById = new Map(previous.map((item) => [item.id, item]));
-  return current.filter((item) => item !== previousById.get(item.id));
+  return current.filter((item) => JSON.stringify(item) !== JSON.stringify(previousById.get(item.id)));
 }

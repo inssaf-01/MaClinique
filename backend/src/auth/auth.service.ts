@@ -16,7 +16,7 @@ const sessionIncludes = {
 } satisfies Prisma.UserInclude;
 
 type LoginUser = Prisma.UserGetPayload<{ include: typeof sessionIncludes }>;
-type LockedUser = Pick<LoginUser, "authVersion" | "email" | "passwordHash">;
+type LockedUser = Pick<LoginUser, "authVersion" | "email" | "passwordHash" | "isActive" | "lockedAt" | "failedLoginAttempts">;
 
 const dummyPasswordHash = `scrypt:v1:${"0".repeat(32)}:${"0".repeat(128)}`;
 
@@ -39,12 +39,21 @@ export class AuthService {
     const { valid, needsUpgrade } = await verifyPassword(password, user?.passwordHash ?? dummyPasswordHash);
     if (!user?.passwordHash || !valid) {
       if (user) {
-        const attempts = user.failedLoginAttempts + 1;
-        await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: attempts, ...(attempts >= 5 ? { isActive: false, lockedAt: new Date() } : {}) } });
+        await this.prisma.$transaction(async tx => {
+          const current = await this.lockUser(tx, user.id);
+          if (!current || current.passwordHash !== user.passwordHash) return;
+          const attempts = current.failedLoginAttempts + 1;
+          await tx.user.update({ where: { id: user.id }, data: { failedLoginAttempts: attempts, ...(attempts >= 5 ? { isActive: false, lockedAt: new Date(), authVersion: { increment: 1 } } : {}) } });
+          if (attempts >= 5) await tx.refreshToken.deleteMany({ where: { userId: user.id } });
+        });
       }
       throw new UnauthorizedException(user && user.failedLoginAttempts + 1 >= 5 ? "Compte désactivé après 5 tentatives incorrectes. Contactez un administrateur." : "Email ou mot de passe incorrect.");
     }
-    const activeUser = user.failedLoginAttempts ? await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedAt: null }, include: sessionIncludes }) : user;
+    const activeUser = await this.prisma.$transaction(async tx => {
+      const current = await this.lockUser(tx, user.id);
+      if (!current?.isActive || current.lockedAt || current.passwordHash !== user.passwordHash || current.authVersion !== user.authVersion) throw new UnauthorizedException("Session expirée.");
+      return tx.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0 }, include: sessionIncludes });
+    });
     const session = await this.createSession(activeUser);
     const upgradedHash = needsUpgrade ? await hashPassword(password) : undefined;
     return { ...session, refreshToken: await this.createRefreshToken(activeUser, undefined, upgradedHash) };
@@ -107,11 +116,19 @@ export class AuthService {
       throw new BadRequestException("Le nouveau mot de passe doit contenir au moins 12 caractères, une majuscule, une minuscule, un chiffre et un caractère spécial.");
     }
     if (newPassword === currentPassword) throw new BadRequestException("Le nouveau mot de passe doit être différent de l’ancien.");
-    await this.prisma.user.update({ where: { id: actor.userId }, data: { passwordHash: await hashPassword(newPassword) } });
+    const passwordHash = await hashPassword(newPassword);
+    await this.prisma.$transaction(async tx => {
+      const locked = await this.lockUser(tx, actor.userId);
+      if (!locked?.isActive || locked.authVersion !== actor.authVersion || locked.passwordHash !== existing.passwordHash) throw new UnauthorizedException("Session expirée.");
+      await tx.user.update({ where: { id: actor.userId }, data: { passwordHash, authVersion: { increment: 1 } } });
+      await tx.refreshToken.deleteMany({ where: { userId: actor.userId } });
+      await tx.passwordResetChallenge.deleteMany({ where: { userId: actor.userId } });
+    });
     return { ok: true };
   }
 
   private async createSession(user: LoginUser, preferredOrganizationId?: string, requireOrganization = false) {
+    if (!user.isActive || user.lockedAt) throw new UnauthorizedException("Compte désactivé. Contactez un administrateur.");
     const preferred = user.organizationLinks.find((link) => link.organizationId === preferredOrganizationId);
     if (requireOrganization && !preferred) throw new ForbiddenException("Ce compte n’est pas rattaché à cet établissement actif.");
     const membership = preferred ?? user.organizationLinks[0];
@@ -150,7 +167,7 @@ export class AuthService {
       ? (permissionRows as { code: string }[]).map((row) => row.code)
       : (permissionRows as { permission: { code: string } }[]).map((row) => row.permission.code);
     const effectivePermissions: string[] = [...new Set(dynamicPermissions)];
-    const doctorId = roles.includes("DOCTOR") ? user.doctorProfile?.id ?? null : null;
+    const doctorId = roles.some(role => ["DOCTOR", "CABINET_ADMIN"].includes(role)) ? user.doctorProfile?.id ?? null : null;
     const nurseId = roles.includes("NURSE") ? user.nurseProfile?.id ?? null : null;
     const authUser: AuthUser = { userId: user.id, organizationId, doctorId, nurseId, roles, permissions: effectivePermissions, isPlatformAdmin: user.isPlatformAdmin, authVersion: user.authVersion };
     return { accessToken: this.sign(authUser), user: { id: user.id, name: user.displayName, email: user.email, doctorId: authUser.doctorId, nurseId: authUser.nurseId, organizationId, organizations: [...organizationsById.values()], roles, permissions: authUser.permissions, isPlatformAdmin: user.isPlatformAdmin } };
@@ -162,7 +179,7 @@ export class AuthService {
     await this.prisma.$transaction(async (tx) => {
       // La réinitialisation prend le même verrou avant de révoquer les sessions.
       const locked = await this.lockUser(tx, user.id);
-      if (!locked || locked.authVersion !== user.authVersion || locked.email !== user.email) {
+      if (!locked?.isActive || locked.lockedAt || locked.authVersion !== user.authVersion || locked.email !== user.email) {
         throw new UnauthorizedException("Session expirée.");
       }
       const now = new Date();
@@ -181,7 +198,7 @@ export class AuthService {
   }
 
   private async lockUser(tx: Prisma.TransactionClient, id: string) {
-    const [user] = await tx.$queryRaw<LockedUser[]>`SELECT "authVersion", "email", "passwordHash" FROM "User" WHERE "id" = ${id}::uuid FOR UPDATE`;
+    const [user] = await tx.$queryRaw<LockedUser[]>`SELECT "authVersion", "email", "passwordHash", "isActive", "lockedAt", "failedLoginAttempts" FROM "User" WHERE "id" = ${id}::uuid FOR UPDATE`;
     return user;
   }
 
@@ -193,6 +210,8 @@ export class AuthService {
       where: { id: user.userId },
       select: {
         authVersion: true,
+        isActive: true,
+        lockedAt: true,
         isPlatformAdmin: true,
         organizationLinks: user.isPlatformAdmin || !user.organizationId ? false : {
           where: { organizationId: user.organizationId, active: true, organization: { isActive: true } },
@@ -200,29 +219,31 @@ export class AuthService {
         },
       },
     });
-    if (!current || current.authVersion !== user.authVersion || current.isPlatformAdmin !== user.isPlatformAdmin) {
+    if (!current?.isActive || current.lockedAt || current.authVersion !== user.authVersion || current.isPlatformAdmin !== user.isPlatformAdmin) {
       throw new UnauthorizedException("Session expirée.");
     }
-    if (user.isPlatformAdmin) return user;
+    if (user.isPlatformAdmin) {
+      const rows = await this.prisma.permission.findMany({ where: { isActive: true }, select: { code: true } });
+      return { ...user, permissions: rows.map(row => row.code) };
+    }
 
     const memberships = current.organizationLinks;
     if (!memberships?.length || memberships.length !== user.roles.length || memberships.some(({ role }) => !user.roles.includes(role))) {
       throw new UnauthorizedException("Les rattachements de cette session ont changé.");
     }
-    if (user.roles.includes("PATIENT") && user.permissions.length) {
+    {
       const staffRoleIds = memberships.flatMap(({ role, roleId }) => role === "PATIENT" ? [] : [roleId]);
       const staffRoles = memberships.flatMap(({ role }) => role === "PATIENT" ? [] : [role]);
       const staffPermissions = staffRoles.length ? await this.prisma.rolePermission.findMany({
         where: { OR: [
           { organizationRole: { organizationId: user.organizationId, OR: staffRoleIds.map((id, index) => id ? { id } : { code: staffRoles[index] }), isActive: true } },
-          { organizationRoleId: null, role: { in: staffRoles as any } },
+          { organizationRoleId: null, role: { in: memberships.filter(m => m.role !== "PATIENT" && !m.roleId).map(m => m.role) } },
         ], permission: { isActive: true } },
         select: { permission: { select: { code: true } } },
       }) : [];
       const allowed = new Set(staffPermissions.map(({ permission }) => permission.code));
-      return { ...user, permissions: user.permissions.filter((permission) => allowed.has(permission)) };
+      return { ...user, permissions: [...allowed] };
     }
-    return user;
   }
 
   private verify(token: string): AuthUser {

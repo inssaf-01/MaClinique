@@ -63,14 +63,14 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
         FROM "Prescription" p JOIN "Consultation" c ON c.id = p."consultationId"
       ${documents}
     ), dated AS (
-      SELECT *, CASE WHEN (stamp BETWEEN ${previousStart} AND ${previousEnd})
-                        OR (stamp BETWEEN ${start} AND ${asOf})
-                     THEN stamp::date - ${previousStart}::timestamp::date END AS bucket
+      SELECT *, CASE WHEN (stamp BETWEEN ${previousStart.toISOString()}::timestamp AND ${previousEnd.toISOString()}::timestamp)
+                        OR (stamp BETWEEN ${start.toISOString()}::timestamp AND ${asOf.toISOString()}::timestamp)
+                     THEN stamp::date - ${previousStart.toISOString()}::timestamp::timestamp::date END AS bucket
       FROM events
     )
     SELECT kind, org AS "organizationId", bucket AS day, count(*)::float8 AS total,
-      (count(*) FILTER (WHERE stamp BETWEEN ${start} AND ${asOf}))::float8 AS recent,
-      (count(*) FILTER (WHERE stamp BETWEEN ${previousStart} AND ${previousEnd}))::float8 AS previous,
+      (count(*) FILTER (WHERE stamp BETWEEN ${start.toISOString()}::timestamp AND ${asOf.toISOString()}::timestamp))::float8 AS recent,
+      (count(*) FILTER (WHERE stamp BETWEEN ${previousStart.toISOString()}::timestamp AND ${previousEnd.toISOString()}::timestamp))::float8 AS previous,
       (count(*) FILTER (WHERE stamp IS NULL))::float8 AS undated, max(stamp) AS latest
     FROM dated GROUP BY GROUPING SETS ((kind,org),(kind,bucket))
     HAVING grouping(org) = 0 OR bucket IS NOT NULL`;
@@ -81,12 +81,12 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
       UNION ALL SELECT 'users', "createdAt" FROM "User"
       UNION ALL SELECT 'organizations', "createdAt" FROM "Organization"
     )
-    SELECT kind, stamp::date - ${previousStart}::timestamp::date AS day, count(*)::float8 AS total
-    FROM registrations WHERE stamp BETWEEN ${previousStart} AND ${previousEnd} OR stamp BETWEEN ${start} AND ${asOf}
+    SELECT kind, stamp::date - ${previousStart.toISOString()}::timestamp::timestamp::date AS day, count(*)::float8 AS total
+    FROM registrations WHERE stamp BETWEEN ${previousStart.toISOString()}::timestamp AND ${previousEnd.toISOString()}::timestamp OR stamp BETWEEN ${start.toISOString()}::timestamp AND ${asOf.toISOString()}::timestamp
     GROUP BY kind, day`;
   const [accounts] = await tx.$queryRaw<Accounts[]>`
     WITH roles AS (
-      SELECT m."userId", bool_or(m.role = 'ORGANIZATION_ADMIN') AS admin, bool_or(m.role = 'DOCTOR') AS doctor,
+      SELECT m."userId", bool_or(m.role IN ('ORGANIZATION_ADMIN', 'CABINET_ADMIN')) AS admin, bool_or(m.role IN ('DOCTOR', 'CABINET_ADMIN')) AS doctor,
              bool_or(m.active AND o."isActive") AS access
       FROM "OrganizationMember" m JOIN "Organization" o ON o.id = m."organizationId"
       GROUP BY m."userId"
@@ -99,19 +99,19 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
   const organizations = await tx.$queryRaw<Organization[]>`
     SELECT o.id, o.name, o."isActive" AS active, o."createdAt",
       count(DISTINCT m."userId")::float8 AS users,
-      (count(DISTINCT m."userId") FILTER (WHERE m.role = 'ORGANIZATION_ADMIN'))::float8 AS admins
+      (count(DISTINCT m."userId") FILTER (WHERE m.role IN ('ORGANIZATION_ADMIN', 'CABINET_ADMIN')))::float8 AS admins
     FROM "Organization" o LEFT JOIN "OrganizationMember" m ON m."organizationId" = o.id AND m.active
     GROUP BY o.id ORDER BY o.name, o.id`;
   const reservationBreakdown = await tx.$queryRaw<ReservationBreakdown[]>`
     SELECT a."organizationId", o.name AS "organizationName", a."doctorId",
       u."displayName" AS "doctorName", a.type::text AS type,
       count(*)::float8 AS total,
-      (count(*) FILTER (WHERE a."createdAt" BETWEEN ${start} AND ${asOf}))::float8 AS recent
+      (count(*) FILTER (WHERE a."createdAt" BETWEEN ${start.toISOString()}::timestamp AND ${asOf.toISOString()}::timestamp))::float8 AS recent
     FROM "Appointment" a
     JOIN "Organization" o ON o.id = a."organizationId"
     JOIN "Doctor" d ON d.id = a."doctorId"
     JOIN "User" u ON u.id = d."userId"
-    WHERE a."createdAt" IS NULL OR a."createdAt" <= ${asOf}
+    WHERE a."createdAt" IS NULL OR a."createdAt" <= ${asOf.toISOString()}::timestamp
     GROUP BY a."organizationId", o.name, a."doctorId", u."displayName", a.type`;
 
   const history = Array.from({ length: days * 2 }, (_, index) => ({
@@ -149,7 +149,7 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
   };
 }
 
-export async function readPlatformOverview(prisma: PrismaService, days: number, startDate?: string, endDate?: string) {
+async function readPlatformOverviewUncached(prisma: PrismaService, days: number, startDate?: string, endDate?: string) {
   const period = overviewPeriod(days, new Date(), startDate, endDate);
   const [data, health] = await Promise.all([
     prisma.$transaction(tx => readActivity(tx, period), {
@@ -158,4 +158,22 @@ export async function readPlatformOverview(prisma: PrismaService, days: number, 
     readDatabaseHealth(prisma),
   ]);
   return { ...data, health, runtime: runtimeMonitor.snapshot() };
+}
+
+type PlatformOverviewResult = Awaited<ReturnType<typeof readPlatformOverviewUncached>>;
+const caches = new WeakMap<PrismaService, Map<string, { expiresAt: number; data: PlatformOverviewResult }>>();
+
+export async function readPlatformOverview(prisma: PrismaService, days: number, startDate?: string, endDate?: string) {
+  let overviewCache = caches.get(prisma);
+  if (!overviewCache) { overviewCache = new Map(); caches.set(prisma, overviewCache); }
+  const key = `${days}:${startDate ?? ""}:${endDate ?? ""}`;
+  const cached = overviewCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  const data = await readPlatformOverviewUncached(prisma, days, startDate, endDate);
+  overviewCache.set(key, { data, expiresAt: Date.now() + 10_000 });
+  if (overviewCache.size > 20) {
+    const oldest = [...overviewCache.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0]?.[0];
+    if (oldest) overviewCache.delete(oldest);
+  }
+  return data;
 }

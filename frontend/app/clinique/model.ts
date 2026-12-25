@@ -150,6 +150,7 @@ export type ClinicData = {
   prescriptionParameters: PrescriptionParameter[];
   bloodGroups: PrescriptionParameter[];
   documentTypes: DocumentTypeOption[];
+  patientIdentifierTypes: { code: "CIN" | "PASSPORT" | string; label: string; labelEn?: string | null }[];
   departments: NamedRecord[];
   rooms: (NamedRecord & { code?: string; isOperatingRoom: boolean; isActive?: boolean; type?: RoomType | string })[];
   patients: Patient[];

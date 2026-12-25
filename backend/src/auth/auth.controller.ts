@@ -6,6 +6,7 @@ import { AuthGuard } from "./auth.guard";
 import { AuthService } from "./auth.service";
 import type { AuthUser } from "./auth.types";
 import { PasswordResetService } from "./password-reset.service";
+import { CookieOriginGuard } from "./cookie-origin.guard";
 
 class LoginDto { @IsEmail() email!: string; @IsString() @MinLength(8) password!: string; }
 class RefreshDto { @IsOptional() @IsUUID() organizationId?: string; }
@@ -40,11 +41,13 @@ export class AuthController {
   @Post("login")
   async login(@Body() body: LoginDto, @Res({ passthrough: true }) response: Response) { const result = await this.auth.login(body.email, body.password); this.setRefreshCookie(response, result.refreshToken); const { refreshToken: _refreshToken, ...session } = result; return session; }
   @Post("refresh")
+  @UseGuards(CookieOriginGuard)
   async refresh(@Body() body: RefreshDto, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
     return this.renewSession(request, response, body?.organizationId);
   }
 
   @Post("organization")
+  @UseGuards(CookieOriginGuard)
   async switchOrganization(@Body() body: OrganizationSessionDto, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
     return this.renewSession(request, response, body.organizationId, true);
   }
@@ -74,6 +77,7 @@ export class AuthController {
   }
 
   @Post("logout")
+  @UseGuards(CookieOriginGuard)
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) { await this.auth.revoke(this.readCookie(request, "maclinique_refresh")); response.clearCookie("maclinique_refresh", { path: "/api/auth" }); return { ok: true }; }
 
   private async renewSession(request: Request, response: Response, organizationId?: string, requireOrganization = false) {

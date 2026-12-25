@@ -8,6 +8,7 @@ import { documentTypes, formatRecordedDate, matchesSearch, patientName, type Cli
 import { addDocument, updateDocument } from "./rules";
 import { useLanguage } from "../i18n";
 import { authenticatedFetch } from "../auth-client";
+import { fetchDocuments } from "./api-client";
 
 const href = "/documents";
 
@@ -15,10 +16,25 @@ export function DocumentsView({ editor, editId, consultationId }: { editor?: str
   const clinic = useClinic();
   const { t, language } = useLanguage();
   const [query, setQuery] = useState("");
+  const [remoteDocuments, setRemoteDocuments] = useState<ClinicData["documents"] | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState(false);
   const data = clinic?.data;
-  const documents = data?.documents.map((document) => {
-    const consultation = document.consultationId ? data.consultations.find((entry) => entry.id === document.consultationId) : undefined;
-    return { document, patient: patientName(data.patients, document.patientId ?? consultation?.patientId ?? "") };
+  useEffect(() => {
+    if (!data) return;
+    let cancelled = false;
+    setListLoading(true); setListError(false);
+    void fetchDocuments({ page: String(page), limit: "25", ...{ type: undefined } })
+      .then((result) => { if (!cancelled) { setRemoteDocuments(result.items); setTotal(result.total); if (page > result.totalPages && result.totalPages > 0) setPage(result.totalPages); } })
+      .catch(() => { if (!cancelled) { setRemoteDocuments(null); setListError(true); } })
+      .finally(() => { if (!cancelled) setListLoading(false); });
+    return () => { cancelled = true; };
+  }, [data?.organization.id, page]);
+  const documents = (remoteDocuments ?? data?.documents ?? []).map((document) => {
+    const consultation = document.consultationId ? data?.consultations.find((entry) => entry.id === document.consultationId) : undefined;
+    return { document, patient: patientName(data?.patients ?? [], document.patientId ?? consultation?.patientId ?? "") };
   }) ?? [];
   const typeLabel = (code: string) => { const option = data?.documentTypes.find((item) => item.code === code); return language === "en" && option?.labelEn ? option.labelEn : option?.label ?? documentTypes[code as keyof typeof documentTypes] ?? code; };
   const results = documents.filter(({ document, patient }) => matchesSearch(query, document.title, typeLabel(document.type), patient)).reverse();
@@ -30,8 +46,10 @@ export function DocumentsView({ editor, editId, consultationId }: { editor?: str
       <ModuleHeading title="Documents" description="Registre des références associées aux consultations." action={{ href: `${href}?nouveau=1`, label: "Référencer un document" }} />
       {data ? (
         <section className="panel module-panel" aria-label="Registre des documents">
-          <div className="module-toolbar"><SearchField label="Rechercher un document" value={query} onChange={setQuery} /></div>
-          <PaginatedTable headers={["Titre", "Type", "Patient", "Ajouté le"]} items={results} getKey={({ document }) => document.id} emptyLabel="Aucun document ne correspond à la recherche." renderRow={({ document, patient }) => <tr key={document.id}><th scope="row"><Link className="record-link" href={`${href}?fiche=${document.id}`} scroll={false}>{document.title}</Link></th><td>{typeLabel(document.type)}</td><td>{patient}</td><td className="nowrap">{formatRecordedDate(document.createdAt)}</td></tr>} />
+          <div className="module-toolbar"><SearchField label="Rechercher un document" value={query} onChange={(value) => { setQuery(value); setPage(1); }} /></div>
+          {listLoading && <LoadingPanel />}
+          {listError && <p role="alert" className="form-error">{t("Impossible de charger les documents.")}</p>}
+          {!listLoading && !listError && <PaginatedTable pageSize={25} pagination={{ page, total, onPageChange: setPage }} headers={["Titre", "Type", "Patient", "Ajouté le"]} items={results} getKey={({ document }) => document.id} emptyLabel="Aucun document ne correspond à la recherche." renderRow={({ document, patient }) => <tr key={document.id}><th scope="row"><Link className="record-link" href={`${href}?fiche=${document.id}`} scroll={false}>{document.title}</Link></th><td>{typeLabel(document.type)}</td><td>{patient}</td><td className="nowrap">{formatRecordedDate(document.createdAt)}</td></tr>} />}
         </section>
       ) : <LoadingPanel />}
 
@@ -70,43 +88,49 @@ export function DocumentsView({ editor, editId, consultationId }: { editor?: str
 export function DocumentEditor({ data, document, consultationId, patientId, closeHref = href }: { data: ClinicData; document?: DocumentReference; consultationId?: string; patientId?: string; closeHref?: string }) {
   const selected = document?.consultationId ?? (data.consultations.some((entry) => entry.id === consultationId) ? consultationId : "");
   const { language, t } = useLanguage();
-  const documentId = document?.id ?? crypto.randomUUID();
+  const [documentId] = useState(() => document?.id ?? crypto.randomUUID());
+  const clinic = useClinic();
+  const submission = useRef<{ payload: string; key: string } | null>(null);
   const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
   return (
-    <EditorDialog title={document ? "Modifier le document médical" : "Ajouter un document médical"} closeHref={document ? `${href}?fiche=${document.id}` : closeHref}>
+    <EditorDialog title={document ? "Modifier le document médical" : "Ajouter un document médical"} closeHref={closeHref}>
       {data.patients.length && data.doctors.length ? (
-        <EditorForm closeHref={document ? `${href}?fiche=${document.id}` : closeHref} onSave={(current, fields) => document ? updateDocument(current, document.id, {
-          title: readField(fields, "title"), consultationId: readField(fields, "consultationId") || undefined, type: readField(fields, "type") as DocumentReference["type"], isPrivate: fields.get("visibility") !== "PUBLIC",
-        }) : addDocument(current, {
-          id: documentId, title: readField(fields, "title"), consultationId: readField(fields, "consultationId") || undefined, patientId: readField(fields, "patientId"), doctorId: readField(fields, "doctorId"), type: readField(fields, "type") as DocumentReference["type"], isPrivate: fields.get("visibility") !== "PUBLIC",
-        })} afterSave={async (_current, fields) => {
+        <EditorForm closeHref={document ? closeHref : closeHref} onSubmitAsync={async fields => {
           const file = fields.get("file");
-          if (!(file instanceof File) || !file.size) return;
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          let binary = ""; bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
-          const response = await authenticatedFetch(apiBase, `/clinic/documents/${documentId}/file`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contentBase64: btoa(binary), mimeType: file.type }) });
+          if (file instanceof File && file.size > 50 * 1024 * 1024) throw new Error(t("Le fichier doit faire moins de 50 Mo."));
+          const contentBase64 = file instanceof File && file.size ? await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(",")[1]);
+            reader.onerror = () => reject(new Error(t("Impossible de lire le fichier.")));
+            reader.readAsDataURL(file);
+          }) : undefined;
+          const payload = JSON.stringify({ document: {
+            id: documentId, title: readField(fields, "title"), type: readField(fields, "type"),
+            consultationId: readField(fields, "consultationId") || undefined,
+            patientId: document?.patientId ?? readField(fields, "patientId"),
+            doctorId: document?.doctorId ?? readField(fields, "doctorId"),
+            isPrivate: fields.get("visibility") !== "PUBLIC",
+          }, contentBase64, mimeType: file instanceof File ? file.type : undefined });
+          if (submission.current?.payload !== payload) submission.current = { payload, key: crypto.randomUUID() };
+          const response = await authenticatedFetch(apiBase, "/clinic/documents", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": submission.current.key }, body: payload });
           if (!response.ok) {
-            const result = await response.json().catch(() => null) as { message?: string } | null;
-            throw new Error(result?.message ?? `Le fichier n’a pas pu être sécurisé (${response.status}).`);
+            const result = await response.json().catch(() => null);
+            throw new Error(result?.message ?? t("L’enregistrement a échoué. Réessayez."));
           }
-          // La référence est déjà en mémoire, mais elle ne contient pas encore
-          // le mimeType/taille retournés par l'upload. Recharge le contexte
-          // pour que le document soit immédiatement consultable, y compris
-          // lorsqu'il a été ajouté depuis un dossier patient.
-          window.location.reload();
+          await clinic?.reload();
         }}>
           <div className="form-grid">
             <Field label="Titre" wide><input name="title" defaultValue={document?.title ?? ""} maxLength={160} required /></Field>
-            <Field label={t("Fichier médical")} wide><input name="file" type="file" accept="application/pdf,image/*,.dcm" required={!document} /><small className="form-note">{document ? `${t("Fichier actuel")}: ${document.mimeType ? `${document.mimeType} · ${Math.round((document.sizeBytes ?? 0) / 1024)} Ko` : t("fichier enregistré")}. ${t("Laissez vide pour conserver le fichier actuel, ou choisissez un nouveau fichier.")}` : t("PDF, scanner ou image — 50 Mo maximum.")}</small></Field>
+            <Field label={t("Fichier médical")} wide><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/tiff,text/plain" required={!document} /><small className="form-note">{document ? `${t("Fichier actuel")}: ${document.mimeType ? `${document.mimeType} · ${Math.round((document.sizeBytes ?? 0) / 1024)} Ko` : t("fichier enregistré")}. ${t("Laissez vide pour conserver le fichier actuel, ou choisissez un nouveau fichier.")}` : t("PDF, scanner ou image — 50 Mo maximum.")}</small></Field>
             {!document && <><Field label="Patient">{patientId ? <><input value={patientName(data.patients, patientId)} readOnly /><input type="hidden" name="patientId" value={patientId} /></> : <SelectMenu name="patientId" required ariaLabel="Patient" placeholder="Sélectionner un patient" options={data.patients.map((patient) => ({ value: patient.id, label: `${patient.firstName} ${patient.lastName}`, translateLabel: false }))} />}</Field>
             <Field label="Médecin"><SelectMenu name="doctorId" required ariaLabel="Médecin" placeholder="Sélectionner un médecin" options={data.doctors.map((doctor) => ({ value: doctor.id, label: doctor.name, translateLabel: false }))} /></Field></>}
             <Field label="Type">
-              <SelectMenu name="type" required ariaLabel="Type de document" value={document?.type} defaultValue={document?.type} placeholder="Sélectionner un type" options={data.documentTypes.map((option) => ({ value: option.code, label: language === "en" && option.labelEn ? option.labelEn : option.label, translateLabel: false }))} />
+              <SelectMenu name="type" required ariaLabel="Type de document" defaultValue={document?.type} placeholder="Sélectionner un type" options={data.documentTypes.map((option) => ({ value: option.code, label: language === "en" && option.labelEn ? option.labelEn : option.label, translateLabel: false }))} />
             </Field>
             <Field label="Consultation (facultatif)" wide>
-              <SelectMenu name="consultationId" value={selected ?? ""} defaultValue={selected ?? ""} ariaLabel={t("Consultation (facultatif)")} placeholder={t("Aucune consultation liée")} options={data.consultations.map((entry) => ({ value: entry.id, label: `${patientName(data.patients, entry.patientId)} · ${formatRecordedDate(entry.createdAt)} · ${entry.validatedAt ? t("Validée") : t("Brouillon")}` }))} />
+              <SelectMenu name="consultationId" defaultValue={selected ?? ""} ariaLabel={t("Consultation (facultatif)")} placeholder={t("Aucune consultation liée")} options={data.consultations.map((entry) => ({ value: entry.id, label: `${patientName(data.patients, entry.patientId)} · ${formatRecordedDate(entry.createdAt)} · ${entry.validatedAt ? t("Validée") : t("Brouillon")}` }))} />
             </Field>
-            <Field label={t("Visibilité")} wide><SelectMenu name="visibility" value={document ? (document.isPrivate === false ? "PUBLIC" : "PRIVATE") : "PRIVATE"} defaultValue={document ? (document.isPrivate === false ? "PUBLIC" : "PRIVATE") : "PRIVATE"} required ariaLabel={t("Visibilité")} options={[{ value: "PRIVATE", label: t("Privé — médecin propriétaire et administrateur") }, { value: "PUBLIC", label: t("Public — médecins de l’établissement") }]} /></Field>
+            <Field label={t("Visibilité")} wide><SelectMenu name="visibility" defaultValue={document ? (document.isPrivate === false ? "PUBLIC" : "PRIVATE") : "PRIVATE"} required ariaLabel={t("Visibilité")} options={[{ value: "PRIVATE", label: t("Privé — médecin propriétaire et administrateur") }, { value: "PUBLIC", label: t("Public — médecins de l’établissement") }]} /></Field>
           </div>
         </EditorForm>
       ) : (

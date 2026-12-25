@@ -9,12 +9,13 @@ import {
   PatientField, ScheduleFields, SearchField, SelectMenu, StatusPill, readField, readSchedule,
 } from "../shared/components";
 import { useClinic } from "./clinic-provider";
+import { fetchAppointments } from "./api-client";
 import { getAuthSession, switchAuthOrganization } from "../auth-client";
 import {
   appointmentStatuses, appointmentTypes, bySchedule, clinicDay, formatDay, isClinicDay, matchesSearch, patientName, recordName, shiftDay,
   type Appointment, type AppointmentStatus, type ClinicData,
 } from "./model";
-import { appointmentStatusChoices, canEditAppointmentSlot, isAppointmentScheduled, saveAppointment } from "./rules";
+import { appointmentStatusChoices, canEditAppointmentSlot, isAppointmentScheduled, saveAppointment, ClinicRuleError } from "./rules";
 import { useLanguage } from "../i18n";
 
 const href = "/agenda";
@@ -42,6 +43,7 @@ function mergeClinicContexts(contexts: ClinicData[]): ClinicData {
     prescriptionParameters: contexts.flatMap((entry) => entry.prescriptionParameters),
     bloodGroups: contexts.flatMap((entry) => entry.bloodGroups),
     documentTypes: contexts.flatMap((entry) => entry.documentTypes),
+    patientIdentifierTypes: contexts.flatMap((entry) => entry.patientIdentifierTypes),
     departments: unique(contexts.flatMap((entry) => entry.departments)),
     rooms: unique(contexts.flatMap((entry) => entry.rooms)),
     patients: unique(contexts.flatMap((entry) => entry.patients)),
@@ -69,6 +71,7 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
   const [type, setType] = useState("");
   const [status, setStatus] = useState(initialStatus && Object.hasOwn(appointmentStatuses, initialStatus) ? initialStatus : "");
   const [view, setView] = useState<"list" | "calendar" | "available">("list");
+  const [remoteAppointments, setRemoteAppointments] = useState<ClinicData["appointments"] | null>(null);
   const [monthCursor, setMonthCursor] = useState(`${(day ?? today).slice(0, 7)}-01`);
   const [message, setMessage] = useState<string>();
   useEffect(() => {
@@ -92,15 +95,29 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
   const organizationScope = selectedOrganization || (initialOrganization === "all" ? "all" : session?.user.organizationId ?? "");
   const visibleContexts = organizationScope && organizationScope !== "all" ? contexts.filter((entry) => entry.organization.id === organizationScope) : contexts;
   const displayData = visibleContexts.length > 1 ? mergeClinicContexts(visibleContexts) : visibleContexts[0] ?? data;
+  // An explicitly selected date determines the period it belongs to.
+  const activePeriod = view === "calendar" ? "all" : day && period !== "all" ? (day < today ? "past" : "upcoming") : period;
+  useEffect(() => {
+    if (!displayData || visibleContexts.length !== 1 || view === "available") {
+      setRemoteAppointments(null);
+      return;
+    }
+    const from = activePeriod === "past" ? shiftDay(today, -365) : activePeriod === "all" ? shiftDay(today, -365) : today;
+    const to = activePeriod === "past" ? today : activePeriod === "all" ? shiftDay(today, 365) : shiftDay(today, 365);
+    let cancelled = false;
+    void fetchAppointments({ from, to, doctorId: doctor || undefined, status: status || undefined, type: type || undefined })
+      .then((result) => { if (!cancelled) setRemoteAppointments(result.items); })
+      .catch(() => { if (!cancelled) setRemoteAppointments(null); });
+    return () => { cancelled = true; };
+  }, [activePeriod, doctor, status, type, today, view, visibleContexts.length, displayData?.organization.id]);
   const soleDoctorAdmin = Boolean(displayData?.doctors.length === 1 && session?.user.roles.includes("DOCTOR") && session?.user.roles.includes("ADMIN") && !session?.user.isPlatformAdmin);
   const singleDoctorOrganization = Boolean(displayData?.doctors.length === 1);
-  const selected = displayData?.appointments.find((appointment) => appointment.id === editor);
+  const agendaAppointments = remoteAppointments ?? displayData?.appointments ?? [];
+  const selected = agendaAppointments.find((appointment) => appointment.id === editor);
   const editorData = selected?.organizationId ? contexts.find((entry) => entry.organization.id === selected.organizationId) ?? data : (initialOrganization && initialOrganization !== "all" ? contexts.find((entry) => entry.organization.id === initialOrganization) ?? data : data);
   const selectedDoctorName = displayData?.doctors.find((entry) => entry.id === doctor)?.name;
   const date = day ?? selected?.date ?? today;
-  // An explicitly selected date determines the period it belongs to.
-  const activePeriod = view === "calendar" ? "all" : day && period !== "all" ? (day < today ? "past" : "upcoming") : period;
-  const filteredAppointments = displayData?.appointments
+  const filteredAppointments = agendaAppointments
     .filter((entry) => activePeriod === "all" || (activePeriod === "past" ? entry.date < today : entry.date >= today))
     .filter((entry) => (!status || entry.status === status) && (!doctor || entry.doctorId === doctor) && (!type || entry.type === type) && matchesSearch(query, patientName(displayData?.patients ?? [], entry.patientId), entry.reason ?? "")) ?? [];
   const appointments = Array.from(new Map(
@@ -110,7 +127,7 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
   ).values()).sort(activePeriod === "past" ? (first, second) => bySchedule(second, first) : bySchedule);
   const queueNumbers = new Map<string, number>();
   const queueCounters = new Map<string, number>();
-  [...(displayData?.appointments ?? [])]
+  [...agendaAppointments]
     .filter((entry) => !["CANCELLED", "ARCHIVED"].includes(entry.status))
     .sort((first, second) => bySchedule(first, second) || first.id.localeCompare(second.id))
     .forEach((entry) => {
@@ -350,28 +367,37 @@ export function AppointmentEditor({ appointment, data, organizations = [], initi
   const participantsLocked = slotLocked || Boolean(linked);
   const isConnectedDoctor = Boolean(session?.user.roles.includes("DOCTOR") && !session.user.roles.includes("ADMIN") && !session.user.isPlatformAdmin && session.user.doctorId);
   const canChooseOrganization = Boolean(session?.user.roles.includes("DOCTOR") && !session.user.isPlatformAdmin && organizations.length > 1);
-  const selectedOrganizationId = appointment?.organizationId ?? (initialOrganization && initialOrganization !== "all" ? initialOrganization : session?.user.organizationId ?? "");
+  const [selectedOrganizationId, setSelectedOrganizationId] = useState(appointment?.organizationId ?? (initialOrganization && initialOrganization !== "all" ? initialOrganization : session?.user.organizationId ?? ""));
+  const [organizationSwitching, setOrganizationSwitching] = useState(false);
+  const [organizationSwitchError, setOrganizationSwitchError] = useState("");
   const selectedDoctorId = appointment?.doctorId ?? initialDoctor ?? (isConnectedDoctor ? session!.user.doctorId! : data.doctors.length === 1 ? data.doctors[0].id : "");
   const doctorLocked = participantsLocked || isConnectedDoctor || data.doctors.length === 1;
   const availableRooms = data.rooms.filter((room) => room.isActive !== false && !roomBusyForAppointment(room.id, slot.date, slot.startTime, slot.endTime, data, appointment?.id));
 
   return (
     <EditorDialog title={appointment ? "Rendez-vous" : "Nouveau rendez-vous"} closeHref={closeHref} onClose={onClose}>
-      <EditorForm closeHref={closeHref} onSave={readOnly ? undefined : (current, fields) => saveAppointment(current, appointment?.id, {
+      <EditorForm closeHref={closeHref} onSave={readOnly ? undefined : (current, fields) => {
+        if (canChooseOrganization && getAuthSession()?.user.organizationId !== selectedOrganizationId) {
+          throw new ClinicRuleError(t("Confirmez l’établissement sélectionné avant d’enregistrer."));
+        }
+        return saveAppointment(current, appointment?.id, {
         ...readSchedule(fields),
         patientId: participantsLocked ? appointment?.patientId ?? "" : readField(fields, "patientId"),
         doctorId: participantsLocked ? appointment?.doctorId ?? "" : readField(fields, "doctorId"),
         reason: readField(fields, "reason"), type: readField(fields, "type") as Appointment["type"],
-      }, appointment ? readField(fields, "status") as AppointmentStatus : "PLANNED")}>
-        <fieldset className="form-grid" disabled={slotLocked}>
+      }, appointment ? readField(fields, "status") as AppointmentStatus : "PLANNED");
+      }}>
+        <fieldset className="form-grid" disabled={slotLocked || organizationSwitching}>
           <PatientField patients={data.patients} value={appointment?.patientId} locked={participantsLocked} />
           {doctorLocked ? <Field label={isConnectedDoctor ? "Médecin connecté" : "Médecin"}><input readOnly value={recordName(data.doctors, selectedDoctorId)} /><input type="hidden" name="doctorId" value={selectedDoctorId} /></Field> : <DoctorField doctors={data.doctors} value={selectedDoctorId} />}
-          {canChooseOrganization && <Field label="Établissement"><SelectMenu name="organizationId" value={selectedOrganizationId} ariaLabel="Établissement" options={organizations.map((entry) => ({ value: entry.organization.id ?? "", label: entry.organization.name, translateLabel: false }))} onChange={(value) => { if (value !== session?.user.organizationId) { void switchAuthOrganization(apiBase, value).then(() => window.location.reload()); } }} /></Field>}
+          {canChooseOrganization && <Field label="Établissement"><SelectMenu name="organizationId" value={selectedOrganizationId} disabled={organizationSwitching} ariaLabel="Établissement" options={organizations.map((entry) => ({ value: entry.organization.id ?? "", label: entry.organization.name, translateLabel: false }))} onChange={(value) => { if (value === selectedOrganizationId) return; setSelectedOrganizationId(value); setOrganizationSwitchError(""); if (value !== session?.user.organizationId) { setOrganizationSwitching(true); void switchAuthOrganization(apiBase, value).then((switched) => { setOrganizationSwitching(false); if (!switched) setOrganizationSwitchError(t("Impossible de changer d’établissement.")); }).catch((error) => { setOrganizationSwitching(false); setOrganizationSwitchError(error instanceof Error ? error.message : t("Impossible de changer d’établissement.")); }); } }} /></Field>}
           <ScheduleFields slot={slot} rooms={availableRooms} />
           <Field label="Type de rendez-vous"><SelectMenu name="type" defaultValue={appointment?.type ?? "CONSULTATION"} ariaLabel="Type de rendez-vous" options={Object.entries(appointmentTypes).map(([value, label]) => ({ value, label }))} /></Field>
           {appointment && <Field label="Statut">{readOnly ? <StatusPill {...appointmentStatuses[appointment.status]} /> : <SelectMenu className="status-select" name="status" defaultValue={appointment.status} ariaLabel="Statut" options={choices.map((status) => ({ value: status, label: appointmentStatuses[status].label }))} />}</Field>}
           <Field label="Motif" wide><input name="reason" defaultValue={appointment?.reason} maxLength={160} /></Field>
         </fieldset>
+        {organizationSwitching && <p role="status" className="form-note">{t("Confirmation de l’établissement…")}</p>}
+        {organizationSwitchError && <p role="alert" className="form-error">{t(organizationSwitchError)}</p>}
         {appointment && (
           <div className="form-context">
             {!nurseOnly && appointment.type !== "OPERATION" && (linked ? <Link className="record-link" href={`/consultations?fiche=${linked.id}`}>Ouvrir la consultation</Link>

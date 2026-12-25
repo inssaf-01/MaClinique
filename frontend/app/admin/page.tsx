@@ -490,7 +490,7 @@ function AdminPageContent() {
           </>;
         }}
       />
-      {modal === "user" && <Modal title={editedUser ? "Modifier un utilisateur" : "Ajouter un utilisateur"} close={() => openModal(null)}>
+      {modal === "user" && <Modal title={t(editedUser ? "Modifier un utilisateur" : "Ajouter un utilisateur")} close={() => openModal(null)}>
         <form className="settings-form" onSubmit={(event) => submit(
           editedUser ? "/admin/users/" + editedUser.id + membershipQuery(editedUser) : "/admin/users",
           event,
@@ -563,7 +563,7 @@ function AdminPageContent() {
           <button className="primary-button" disabled={submitting}>{editedUser ? "Enregistrer les modifications" : "Créer l’utilisateur"}</button>
         </form>
       </Modal>}
-      {modal === "affiliation" && affiliationTarget && <Modal title="Rattacher à un établissement" close={() => openModal(null)}>
+      {modal === "affiliation" && affiliationTarget && <Modal title={t("Rattacher à un établissement")} close={() => openModal(null)}>
         <form className="settings-form affiliation-form" onSubmit={(event) => submit("/admin/staff/affiliations", event, "Rattachement enregistré.")}>
           <div className="affiliation-person-card"><div className="affiliation-avatar">{affiliationTarget.name.trim().charAt(0).toUpperCase()}</div><div><strong>{affiliationTarget.name}</strong><small>{t("Professionnel de santé")}</small></div></div>
           <input type="hidden" name="userId" value={affiliationTarget.id} />
@@ -602,7 +602,7 @@ function AdminPageContent() {
           <div className="affiliation-actions"><button type="button" className="secondary-button" onClick={() => openModal(null)}>{t("Annuler")}</button><button className="primary-button" disabled={submitting || !selectedAffiliationOrganization}>{t("Rattacher")}</button></div>
         </form>
       </Modal>}
-      {modal === "archiveMembership" && archiveTarget && <Modal title="Archiver le rattachement" close={() => openModal(null)}>
+      {modal === "archiveMembership" && archiveTarget && <Modal title={t("Archiver le rattachement")} close={() => openModal(null)}>
         <div className="settings-form">
           <p>{archiveTarget.name}</p>
           <div className="form-field">
@@ -647,7 +647,7 @@ function AdminPageContent() {
           <StateButton active={visibleOrganizations[index].isActive} onClick={() => openState("organizations", visibleOrganizations[index])} />
         </>}
       />
-      {modal === "organization" && <Modal title={editedOrganization ? "Modifier un établissement" : "Ajouter un établissement"} close={() => openModal(null)}>
+      {modal === "organization" && <Modal title={t(editedOrganization ? "Modifier un établissement" : "Ajouter un établissement")} close={() => openModal(null)}>
         <form className="settings-form" onSubmit={(event) => submit(
           editedOrganization ? "/admin/organizations/" + editedOrganization.id : "/admin/organizations",
           event,
@@ -674,7 +674,7 @@ function AdminPageContent() {
           <button className="primary-button" disabled={submitting || countryLoadError || !selectableCountries.length}>{editedOrganization ? "Enregistrer les modifications" : "Créer l’établissement"}</button>
         </form>
       </Modal>}
-      {modal === "organizationCountries" && editedOrganization && <Modal title="Gérer les pays" close={() => openModal(null)}>
+      {modal === "organizationCountries" && editedOrganization && <Modal title={t("Gérer les pays")} close={() => openModal(null)}>
         <form className="settings-form" onSubmit={(event) => submit(`/admin/organizations/${editedOrganization.id}`, event, "Pays de l’établissement enregistrés.", "PUT")}>
           <p>{editedOrganization.name}</p>
           {countryPicker}
@@ -695,7 +695,7 @@ function AdminPageContent() {
             <StateButton active={visibleCountries[index].isActive} onClick={() => openState("countries", visibleCountries[index])} />
           </>}
         />}
-      {modal === "country" && <Modal title={editedCountry ? "Modifier un pays" : "Ajouter un pays"} close={() => openModal(null)}>
+      {modal === "country" && <Modal title={t(editedCountry ? "Modifier un pays" : "Ajouter un pays")} close={() => openModal(null)}>
         <form className="settings-form" onSubmit={(event) => submit(editedCountry ? `/admin/countries/${editedCountry.id}` : "/admin/countries", event, "Pays enregistré.", editedCountry ? "PUT" : "POST")}>
           <Field label="Nom"><input name="name" defaultValue={editedCountry?.name ?? ""} maxLength={120} required /></Field>
           <Field label="Code pays"><input name="code" defaultValue={editedCountry?.code ?? ""} pattern="[A-Za-z]{2}" maxLength={2} placeholder="MA" autoCapitalize="characters" required /></Field>

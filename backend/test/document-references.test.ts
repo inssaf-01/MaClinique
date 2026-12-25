@@ -1,89 +1,46 @@
-import { strict as assert } from "node:assert";
-import { randomBytes, randomUUID } from "node:crypto";
-import { test } from "node:test";
-import { ForbiddenException } from "@nestjs/common";
-import { Prisma } from "@prisma/client";
-import type { AuthUser } from "../src/auth/auth.types";
-import { ClinicService } from "../src/clinic/clinic.service";
-import { PatientArchiveService } from "../src/clinic/patient-archive.service";
-import { PrismaService } from "../src/prisma/prisma.service";
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { ForbiddenException } from '@nestjs/common';
+import { ClinicService } from '../src/clinic/clinic.service';
+import { PatientArchiveService } from '../src/clinic/patient-archive.service';
+import { fixture, pgOptions, testDatabase } from './fixtures';
 
-const datasourceUrl = process.env.OVERVIEW_TEST_DATABASE_URL;
-test("document titles stay encrypted and scoped to the authorized consultation across archive and restore", {
-  skip: !datasourceUrl && "Set OVERVIEW_TEST_DATABASE_URL to run the PostgreSQL integration test",
-}, async context => {
-  const previousKey = process.env.MACLINIQUE_DATA_KEY;
-  process.env.MACLINIQUE_DATA_KEY = randomBytes(32).toString("base64");
-  context.after(() => {
-    if (previousKey === undefined) delete process.env.MACLINIQUE_DATA_KEY;
-    else process.env.MACLINIQUE_DATA_KEY = previousKey;
-  });
-  const prisma = new PrismaService({ datasourceUrl });
-  context.after(() => prisma.$disconnect());
-  const rollback = new Error("Rollback test fixtures");
-  await assert.rejects(prisma.$transaction(async tx => {
-    // Keep service reads and nested transaction callbacks on the fixture connection.
-    const connection = new Proxy(tx, {
-      get(target, key) {
-        if (key === "$transaction") return (run: (client: Prisma.TransactionClient) => Promise<unknown>) => run(tx);
-        return Reflect.get(target, key);
-      },
-    }) as PrismaService;
-    const clinic = new ClinicService(connection);
-    const archive = new PatientArchiveService(connection);
-    const country = await tx.country.findFirstOrThrow();
-    const organization = () => tx.organization.create({ data: {
-      name: randomUUID(), type: "CABINET", countries: { create: { countryId: country.id } },
-    } });
-    const { id: organizationId } = await organization();
-    const other = await organization();
-    const doctor = await tx.doctor.create({ data: { user: { create: {
-      email: randomUUID() + "@example.invalid", displayName: "Doctor",
-      organizationLinks: { create: { organizationId, role: "DOCTOR" } },
-    } } } });
-    const patient = await tx.patient.create({ data: {
-      firstName: "Test", lastName: "Fixture", organizations: { create: { organizationId } },
-    } });
-    const consultation = await tx.consultation.create({ data: {
-      organizationId, doctorId: doctor.id, patientId: patient.id, createdAt: new Date(),
-    } });
-    const actor: AuthUser = {
-      userId: doctor.userId, organizationId, doctorId: doctor.id, roles: ["DOCTOR"],
-      permissions: ["consultations:write"], isPlatformAdmin: false, authVersion: 0,
-    };
-    const document = {
-      id: randomUUID(), consultationId: consultation.id, title: "Fixture title", type: "REPORT",
-      createdAt: "2000-01-01T00:00:00.000Z",
-    };
-    const save = (user: AuthUser) => clinic.saveContext(user.organizationId, { documents: [document] }, false, user);
-    const read = async (user: AuthUser) => (await clinic.getContext(user.organizationId, user)).documents;
-    const wrongDoctor = { ...actor, doctorId: randomUUID() };
-    const platform = { ...actor, isPlatformAdmin: true };
-    const reader = { ...actor, permissions: ["consultations:read"] };
-    for (const user of [wrongDoctor, platform, reader, { ...actor, organizationId: other.id }]) {
-      await assert.rejects(save(user), ForbiddenException);
-    }
-    const result = await save(actor);
-    const where = { id: document.id };
-    const stored = await tx.documentReference.findUniqueOrThrow({ where });
-    assert.match(stored.title, /^enc:v1:/);
-    assert.ok(!stored.title.includes(document.title));
-    assert.notEqual(stored.createdAt.toISOString(), document.createdAt);
-    assert.deepEqual(result.documents, [{ ...document, createdAt: stored.createdAt.toISOString() }]);
-    assert.deepEqual(await read(reader), result.documents);
-    for (const user of [wrongDoctor, platform, { ...actor, permissions: [] }]) {
-      assert.deepEqual(await read(user), []);
-    }
-
-    const archived = await archive.archivePatient(patient.id, organizationId, "MANUAL");
-    assert.equal(await tx.documentReference.count({ where }), 0);
-    const snapshot = await tx.patientArchiveData.findFirstOrThrow({
-      where: { archiveId: archived.id, sourceId: document.id, entityType: "DOCUMENT_REFERENCE" },
-    });
-    assert.equal((snapshot.snapshot as Prisma.JsonObject).title, stored.title);
-    await archive.restorePatients([patient.id], organizationId);
-    assert.deepEqual(await tx.documentReference.findUniqueOrThrow({ where }), stored);
-    assert.deepEqual(await read(reader), result.documents);
-    throw rollback;
-  }, { timeout: 30_000 }), error => error === rollback);
+test('PostgreSQL: documents preserve ciphertext, bytes, prescriptions and requests across concurrent restore', pgOptions, async t => {
+  const db = testDatabase(); t.after(() => db.$disconnect());
+  const f = await fixture(db); const clinic = new ClinicService(db); const archive = new PatientArchiveService(db);
+  const other = await fixture(db);
+  const links = { organizationId: f.org.id, doctorId: f.doctor.doctorId!, patientId: f.patient.id };
+  const appointment = await db.appointment.create({ data: { ...links, startsAt: new Date('2020-01-01T08:00Z'), endsAt: new Date('2020-01-01T08:30Z') } });
+  const consultation = await db.consultation.create({ data: { ...links, appointmentId: appointment.id, prescriptions: { create: { appointmentId: appointment.id, items: { create: { freeText: 'Test', dosage: 'Fixture' } } } } } });
+  const request = await db.appointmentRequest.create({ data: { ...links, appointmentId: appointment.id, requestedStart: appointment.startsAt, requestedEnd: appointment.endsAt } });
+  const document = { id: randomUUID(), ...links, title: 'Private fixture', type: 'REPORT', isPrivate: true, consultationId: consultation.id };
+  const standalone = { id: randomUUID(), ...links, title: 'Standalone', type: 'IMAGE', isPrivate: true };
+  await assert.rejects(clinic.saveContext(f.org.id, { documents: [document] }, false, other.doctor), ForbiddenException);
+  await assert.rejects(clinic.saveContext(f.org.id, { documents: [{ ...document, patientId: other.patient.id, consultationId: undefined }] }, false, f.doctor), ForbiddenException);
+  await clinic.saveContext(f.org.id, { documents: [document, standalone] }, false, f.doctor);
+  const bytes = Buffer.from('%PDF-1.4\nTest file\n%%EOF');
+  await clinic.attachDocumentFile(f.doctor, document.id, { contentBase64: bytes.toString('base64'), mimeType: 'application/pdf' });
+  await clinic.attachDocumentFile(f.doctor, standalone.id, { contentBase64: bytes.toString('base64'), mimeType: 'application/pdf' });
+  const stored = await db.documentReference.findUniqueOrThrow({ where: { id: document.id } });
+  assert.match(stored.title, /^enc:v1:/); assert.notDeepEqual(Buffer.from(stored.content!), bytes);
+  const colleague = await f.actor('DOCTOR', ['documents:read']);
+  const cabinet = await f.actor('CABINET_ADMIN', ['documents:read']);
+  const nurse = await f.actor('NURSE', ['documents:read']);
+  for (const denied of [colleague, nurse, other.doctor]) await assert.rejects(clinic.readDocumentFile(denied, document.id), ForbiddenException);
+  assert.deepEqual((await clinic.readDocumentFile(cabinet, document.id)).content, bytes);
+  await db.documentReference.update({ where: { id: standalone.id }, data: { isPrivate: false } });
+  assert.deepEqual((await clinic.readDocumentFile(colleague, standalone.id)).content, bytes);
+  assert.equal((await clinic.getDocuments(nurse, {})).total, 0);
+  const prescription = await db.prescription.findFirstOrThrow({ where: { consultationId: consultation.id }, include: { items: true } });
+  await Promise.all([archive.archivePatient(f.patient.id, f.org.id, 'MANUAL'), archive.archivePatient(f.patient.id, f.org.id, 'MANUAL')]);
+  assert.equal(await db.patientArchive.count({ where: { patientId: f.patient.id, organizationId: f.org.id } }), 1);
+  assert.equal(await db.documentReference.count({ where: { patientId: f.patient.id, organizationId: f.org.id } }), 0);
+  const outcomes = await Promise.all([archive.restorePatients([f.patient.id], f.org.id), archive.restorePatients([f.patient.id], f.org.id)]);
+  assert.equal(outcomes.reduce((sum, r) => sum + r.restored, 0), 1);
+  assert.deepEqual(await db.documentReference.findUniqueOrThrow({ where: { id: document.id } }), stored);
+  assert.deepEqual((await clinic.readDocumentFile(f.doctor, document.id)).content, bytes);
+  assert.deepEqual(await db.prescription.findUniqueOrThrow({ where: { id: prescription.id }, include: { items: true } }), prescription);
+  assert.deepEqual(await db.appointmentRequest.findUniqueOrThrow({ where: { id: request.id } }), request);
+  await assert.rejects(archive.archivePatient(f.patient.id, other.org.id, 'MANUAL'));
 });

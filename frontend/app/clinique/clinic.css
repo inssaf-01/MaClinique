@@ -307,6 +307,24 @@ button[title="Désarchiver"]::after { content: "↩"; display: inline-block; fon
   overscroll-behavior: contain;
 }
 .archive-confirm-dialog { width: min(520px, calc(100vw - 32px)); }
+.patient-editor-dialog { width: min(650px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 24px)); overflow: hidden; }
+.patient-editor-dialog { display: flex; flex-direction: column; }
+.patient-editor-dialog .editor-form { display: flex; flex: 1; min-height: 0; max-height: calc(100dvh - 150px); flex-direction: column; overflow: hidden; padding: 0; }
+.patient-editor-content { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 18px 22px 20px; scrollbar-width: thin; scrollbar-color: #9cc8ca transparent; }
+.patient-editor-dialog .editor-form::-webkit-scrollbar { width: 8px; }
+.patient-editor-dialog .editor-form::-webkit-scrollbar-thumb { border-radius: 999px; background: #9cc8ca; }
+.patient-editor-dialog .editor-form > .editor-actions {
+  position: relative;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 14px 22px 18px;
+  background: #fff;
+  box-shadow: 0 -10px 18px #102a430f;
+}
+html.dark-mode .patient-editor-dialog .editor-form > .editor-actions {
+  background: #142936;
+  box-shadow: 0 -10px 18px #020b12a6;
+}
 .archive-summary { display: grid; gap: 12px; padding: 20px 24px 24px; color: #365368; line-height: 1.5; }
 .archive-summary p { margin: 0; }
 .archive-summary ul { display: grid; gap: 7px; margin: 0; padding: 12px 16px 12px 32px; border: 1px solid #dce8ee; border-radius: 10px; background: #f7fbfc; }
@@ -422,6 +440,19 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .dossier-overview-grid .dossier-section::-webkit-scrollbar-thumb { border-radius: 999px; background: #a9c7cf; }
 .dossier-section { min-width: 0; padding: 14px; border: 1px solid #dce8ee; border-radius: 12px; background: #fbfdfe; }
 .dossier-appointments-filter { grid-column: 1 / -1; display: flex; align-items: flex-end; gap: 12px; }
+.patient-form-section { margin: 0 0 14px; padding: 15px 18px; border: 1px solid #dbe7ed; border-radius: 12px; background: #fff; }
+.patient-form-section h3 { margin: 4px 0 5px; color: #153b55; font-size: 17px; letter-spacing: -.01em; }
+.patient-form-section p { margin: 0 0 14px; color: #6b8294; font-size: 13px; line-height: 1.45; }
+.form-section-kicker { color: #008b87; font-size: 10px; font-weight: 850; letter-spacing: .12em; }
+.patient-identity-section { border-color: #8bd7d1; background: #f1fbf9; box-shadow: 0 4px 12px rgba(0, 139, 135, .06); }
+.patient-identity-section { padding: 11px 18px 10px; }
+.patient-identity-section h3 { margin-bottom: 3px; }
+.patient-identity-section p { margin-bottom: 8px; }
+.patient-identity-section .form-grid { margin-top: 7px; }
+.patient-form-section .form-field > span { color: #234b63; font-weight: 750; }
+.patient-form-section input, .patient-form-section textarea, .patient-form-section .shared-select-trigger { transition: border-color .18s ease, box-shadow .18s ease, background .18s ease; }
+.patient-form-section input:focus, .patient-form-section textarea:focus, .patient-form-section .shared-select-trigger:focus-visible { border-color: #079b96; box-shadow: 0 0 0 3px rgba(7, 155, 150, .12); outline: none; }
+.patient-existing-match { display: block; margin-top: 8px; padding: 8px 10px; border: 1px solid #b8e5df; border-radius: 9px; color: #087d79; background: #e8f8f5; font-size: 12px; line-height: 1.35; }
 .dossier-appointments-filter .search-field { position: relative; display: block; flex: 1 1 320px; max-width: 520px; min-width: 220px; }
 .dossier-appointments-filter .search-field input { width: 100%; min-height: 42px; box-sizing: border-box; padding: 8px 10px 8px 37px; border: 1px solid #cbd9e3; border-radius: 8px; background: #fff; color: #193950; font: inherit; font-size: 14px; line-height: 1.45; }
 .dossier-appointments-filter .search-field svg { top: 13px; }
@@ -905,6 +936,69 @@ html.dark-mode .editor-dialog select:focus,
 html.dark-mode .editor-dialog textarea:focus { border-color: #35b9ae !important; box-shadow: 0 0 0 3px #35b9ae2b; outline: 0; }
 html.dark-mode .editor-dialog input[readonly],
 html.dark-mode .editor-dialog select:disabled { color: #aac0cb !important; background: #193542 !important; }
+
+/* Clinical modals and table variants: keep every nested panel dark. */
+html.dark-mode .archive-summary,
+html.dark-mode .archive-summary ul,
+html.dark-mode .document-info-panel,
+html.dark-mode .patient-form-section,
+html.dark-mode .dossier-safety-grid > div,
+html.dark-mode .dossier-allergy-card,
+html.dark-mode .dossier-document-card,
+html.dark-mode .dossier-tab-notes .dossier-item,
+html.dark-mode .dossier-tab-prescriptions .dossier-prescription-item,
+html.dark-mode .dossier-tabs,
+html.dark-mode .prescription-editor,
+html.dark-mode .checkbox-group,
+html.dark-mode .available-day,
+html.dark-mode .available-slot-card,
+html.dark-mode .workload-row,
+html.dark-mode .dashboard-period-select,
+html.dark-mode .dashboard-alert,
+html.dark-mode .affiliation-person-card,
+html.dark-mode .affiliation-organization-field,
+html.dark-mode .role-permission-box,
+html.dark-mode .department-org-options label,
+html.dark-mode .organization-department-card,
+html.dark-mode .admin-department-row,
+html.dark-mode .quick-access-card,
+html.dark-mode .settings-rooms,
+html.dark-mode .settings-countries { background: #142936; color: #dce9ef; border-color: #2f4b5b; }
+html.dark-mode .document-info-eyebrow,
+html.dark-mode .document-info-panel .record-details dt,
+html.dark-mode .patient-form-section .form-field > span,
+html.dark-mode .dossier-section-heading,
+html.dark-mode .prescription-heading { color: #dce9ef; }
+html.dark-mode .document-info-panel,
+html.dark-mode .document-preview-panel { background: #142936; border-color: #2f4b5b; }
+html.dark-mode .document-confidentiality { background: #173b42; color: #b8f2e8; border-color: #3b6a70; }
+html.dark-mode .document-confidentiality.is-public { background: #183b52; color: #c3dcff; border-color: #3d6683; }
+html.dark-mode .document-preview-panel { background: #0d1b25; }
+html.dark-mode .dossier-tabs { background: #10232f; }
+html.dark-mode .dossier-tabs button { color: #abc1cd; }
+html.dark-mode .dossier-tabs button.active { color: #e8f7f5; background: #1d504f; border-color: #3b8078; box-shadow: none; }
+html.dark-mode .prescription-row input,
+html.dark-mode .prescription-row .medication-free-input,
+html.dark-mode .dossier-section-heading .search-field input,
+html.dark-mode .dossier-appointments-filter .search-field input,
+html.dark-mode .room-editor-row input,
+html.dark-mode .room-editor-row select,
+html.dark-mode .available-slots-controls select { color: #dce9ef; background: #10232f; border-color: #3a5a6c; }
+html.dark-mode .patient-existing-match { color: #b8f2e8; background: #173b42; border-color: #377d76; }
+html.dark-mode .dossier-safety-grid .dossier-allergy-warning,
+html.dark-mode .dossier-allergy-card.dossier-allergy-warning,
+html.dark-mode .appointment-row-urgent,
+html.dark-mode .calendar-day-urgent,
+html.dark-mode .dossier-item-urgent { background: #3b2928; border-color: #805044; }
+html.dark-mode .urgent-badge,
+html.dark-mode .urgent-label { background: #4a292b; color: #ffc4bd; border-color: #a35c52; }
+html.dark-mode .nurse-patient-table,
+html.dark-mode .consultations-table,
+html.dark-mode .table-wrap { scrollbar-color: #385465 #10232f; }
+html.dark-mode .status-pill.green { color: #b8f2e8; background: #1d504f; }
+html.dark-mode .status-pill.blue { color: #c3dcff; background: #24435d; }
+html.dark-mode .status-pill.amber { color: #ffdda0; background: #4a3a20; }
+html.dark-mode .status-pill.red { color: #ffc4bd; background: #4a292b; }
 html.dark-mode .sidebar .nav-item { color: #ffffff !important; }
 html.dark-mode .sidebar .nav-item > span { color: #f7fbff !important; font-weight: 600; }
 html.dark-mode .sidebar .nav-item svg { color: #80ddd5 !important; }
@@ -1151,3 +1245,7 @@ html.dark-mode .dossier-section-heading .search-field svg { color: #9db6c3; }
 @media (max-width: 340px) {
   .platform-home .breadcrumb { display: none; }
 }
+/* Care team editor uses the existing form grid on desktop and mobile. */
+.care-team-panel { padding: 24px; margin-bottom: 24px; }
+.care-team-panel h2 { margin-top: 0; }
+.care-team-panel form > .primary-button { margin-top: 16px; }

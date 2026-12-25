@@ -306,3 +306,83 @@ html.dark-mode .permission-checklist label, html.dark-mode .permission-card, htm
 html.dark-mode .modal-backdrop { background: #020b12b8; }
 html.dark-mode .admin-modal .editor-heading { background: #142936; border-color: #2b414f; }
 html.dark-mode .pagination { color: #9db1bf; border-color: #2b414f; }
+
+/* Unified dark surfaces for dialogs, tables, and overlays. */
+html.dark-mode .editor-dialog,
+html.dark-mode .admin-modal,
+html.dark-mode .confirm-dialog,
+html.dark-mode .settings-panel,
+html.dark-mode .editor-heading,
+html.dark-mode .editor-form,
+html.dark-mode .settings-form,
+html.dark-mode .patient-editor-dialog,
+html.dark-mode .archive-confirm-dialog { background: #142936; color: #dce9ef; border-color: #2f4b5b; }
+html.dark-mode .editor-heading,
+html.dark-mode .editor-actions,
+html.dark-mode .confirm-actions { border-color: #2f4b5b; }
+html.dark-mode .editor-heading h2,
+html.dark-mode .confirm-dialog h2,
+html.dark-mode .admin-modal h2,
+html.dark-mode .settings-panel h2 { color: #f0f7fa; }
+html.dark-mode .modal-backdrop,
+html.dark-mode dialog::backdrop { background: rgb(2 10 16 / 78%); }
+html.dark-mode .round-button,
+html.dark-mode .password-visibility-button { color: #c7d9e2; background: #183342; border-color: #385465; }
+html.dark-mode .round-button:hover,
+html.dark-mode .password-visibility-button:hover { color: #b8f2e8; background: #1d504f; border-color: #4c9e97; }
+html.dark-mode .module-table,
+html.dark-mode .table-wrap { background: #142936; }
+html.dark-mode .module-table tbody tr:nth-child(even) { background: #112530; }
+html.dark-mode .module-table tbody tr:nth-child(odd) { background: #142936; }
+html.dark-mode .module-table tbody tr:hover { background: #1b3543; }
+html.dark-mode .module-table tbody td { color: #c7d9e2; }
+html.dark-mode .module-table td a,
+html.dark-mode .record-link { color: #73d8ce; }
+html.dark-mode .empty-state { color: #9db6c3; background: #142936; border-color: #2f4b5b; }
+html.dark-mode .status-pill { box-shadow: none; }
+html.dark-mode .care-assistant-panel { background: #142936; border-color: #2f4b5b; }
+html.dark-mode .care-assistant-header,
+html.dark-mode .care-assistant-footer { background: #173342; border-color: #2f4b5b; }
+html.dark-mode .care-assistant-description,
+html.dark-mode .care-assistant-context,
+html.dark-mode .care-assistant-step { color: #b0c5d0; }
+html.dark-mode .care-assistant-context,
+html.dark-mode .care-assistant-search { background: #10232f; border-color: #385465; }
+html.dark-mode .care-assistant-panel header { background: #173342; border-color: #2f4b5b; }
+html.dark-mode .care-assistant-title strong,
+html.dark-mode .care-assistant-title small,
+html.dark-mode .care-assistant-intro,
+html.dark-mode .care-guide-card strong,
+html.dark-mode .care-guide-card small,
+html.dark-mode .care-assistant-empty,
+html.dark-mode .care-back-link,
+html.dark-mode .care-assistant-content h3 { color: #dce9ef; }
+html.dark-mode .care-assistant-title > span { color: #b8f2e8; background: #1d504f; }
+html.dark-mode .care-assistant-close { color: #b0c5d0; }
+html.dark-mode .care-assistant-close:hover { color: #b8f2e8; background: #1d504f; }
+html.dark-mode .care-assistant-search input { color: #dce9ef; }
+html.dark-mode .care-assistant-search input::placeholder { color: #7894a3; }
+html.dark-mode .care-assistant-empty { border-color: #385465; }
+html.dark-mode .care-guide-card { background: #10232f; border-color: #385465; color: #dce9ef; }
+html.dark-mode .care-guide-card:hover { background: #173b42; border-color: #4c9e97; }
+html.dark-mode .care-guide-open { color: #b8f2e8; background: #173b42; border-color: #377d76; }
+html.dark-mode .care-assistant-trigger { background: linear-gradient(135deg, #168f91, #087a76); border-color: #5bc5bc; box-shadow: 0 12px 28px #020b128c; }
+
+/* Floating assistant: keep the panel and trigger inside the viewport. */
+.care-assistant { z-index: 80; }
+.care-assistant-panel { z-index: 81; }
+@media (max-width: 560px) {
+  .care-assistant { right: 10px; bottom: 10px; }
+  .care-assistant-trigger { box-shadow: 0 8px 20px #020b12a6; }
+  .care-assistant-trigger.is-open {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .care-assistant-panel {
+    position: fixed;
+    right: 10px;
+    bottom: 10px;
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+}

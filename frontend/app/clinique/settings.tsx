@@ -7,6 +7,7 @@ import { useClinic } from "./clinic-provider";
 import type { ClinicData } from "./model";
 import { addRoom, saveOrganization } from "./rules";
 import { useLanguage } from "../i18n";
+import { CareTeamSettings } from "./care-team";
 
 export function SettingsView() {
   const clinic = useClinic();
@@ -70,6 +71,7 @@ export function SettingsView() {
   return (
     <>
       <ModuleHeading title="Configuration établissement" description="Identité de l’établissement et gestion de ses salles." />
+      <CareTeamSettings />
       {clinic?.error && !clinic.loading ? (
         <section className="panel settings-empty" role="status">
           <h2>{t("Configuration indisponible")}</h2>

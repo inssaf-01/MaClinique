@@ -12,6 +12,7 @@ type ClinicSession = {
   contexts: ClinicData[];
   save: (change: (data: ClinicData) => ClinicData) => string | null;
   flush: () => Promise<void>;
+  reload: () => Promise<void>;
   storageUnavailable: boolean;
   loading: boolean;
   error: string | null;
@@ -23,7 +24,7 @@ export const emptyClinicData: ClinicData = {
   medications: [],
   prescriptionParameters: [],
   bloodGroups: [],
-  documentTypes: [],
+  documentTypes: [], patientIdentifierTypes: [],
   doctors: [], nurses: [], departments: [], rooms: [], patients: [], medicalRecords: [], appointments: [],
     consultations: [], operations: [], inventory: [], stockMovements: [], documents: [], archivedPatients: [],
 };
@@ -138,7 +139,7 @@ export function ClinicProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <ClinicContext.Provider value={{ data, contexts, save, flush, storageUnavailable, loading, error }}>
+    <ClinicContext.Provider value={{ data, contexts, save, flush, reload: () => loadContext(false), storageUnavailable, loading, error }}>
       {children}
     </ClinicContext.Provider>
   );

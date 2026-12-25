@@ -46,6 +46,7 @@ export function ConfirmDialog({ open, title = "Confirmation", message, confirmLa
 }
 
 type PaginatedTableProps<T> = {
+  pagination?: { page: number; total: number; onPageChange: (page: number) => void };
   headers: string[];
   rows?: (string | number)[][];
   actions?: (index: number) => ReactNode;
@@ -57,16 +58,18 @@ type PaginatedTableProps<T> = {
   className?: string;
 };
 
-export function PaginatedTable<T = never>({ headers, rows = [], actions, items, renderRow, emptyLabel = "Aucun résultat.", pageSize = 8, className = "" }: PaginatedTableProps<T>) {
+export function PaginatedTable<T = never>({ headers, rows = [], actions, items, renderRow, emptyLabel = "Aucun résultat.", pageSize = 8, className = "", pagination }: PaginatedTableProps<T>) {
   const { t } = useLanguage();
-  const [page, setPage] = useState(1);
-  const total = items ? items.length : rows.length;
+  const [localPage, setLocalPage] = useState(1);
+  const page = pagination?.page ?? localPage;
+  const setPage = (next: number | ((value: number) => number)) => { const value = typeof next === "function" ? next(page) : next; if (pagination) pagination.onPageChange(value); else setLocalPage(value); };
+  const total = pagination?.total ?? (items ? items.length : rows.length);
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = Math.min(page, pages);
   const start = (currentPage - 1) * pageSize;
-  const visibleItems = items?.slice(start, start + pageSize) ?? [];
-  const visibleRows = rows.slice(start, start + pageSize);
-  useEffect(() => { setPage(1); }, [total]);
+  const visibleItems = pagination ? items ?? [] : items?.slice(start, start + pageSize) ?? [];
+  const visibleRows = pagination ? rows : rows.slice(start, start + pageSize);
+  useEffect(() => { if (!pagination) setLocalPage(1); }, [total, Boolean(pagination)]);
   useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
   return <section className="panel list-panel"><div className="table-wrap"><table className={`module-table ${className}`}><thead><tr>{headers.map((header) => <th scope="col" key={header}>{t(header)}</th>)}{actions && <th scope="col">{t("Actions")}</th>}</tr></thead><tbody>{items && renderRow ? visibleItems.map(renderRow) : visibleRows.map((row, index) => <tr key={start + index}>{row.map((cell, cellIndex) => cellIndex === 0 ? <th key={cellIndex}>{cell}</th> : <td key={cellIndex}>{cell}</td>)}{actions && <td className="table-actions">{actions(start + index)}</td>}</tr>)}</tbody></table></div>{!total && <p className="empty-state">{t(items ? emptyLabel : "Aucun résultat.")}</p>}<Pagination currentPage={currentPage} pages={pages} total={total} start={start} end={Math.min(start + pageSize, total)} onFirst={() => setPage(1)} onPrevious={() => setPage((value) => value - 1)} onNext={() => setPage((value) => value + 1)} onLast={() => setPage(pages)} /></section>;
 }
@@ -160,7 +163,7 @@ export function SelectMenu(props: SelectMenuProps) {
     closeMenu();
   }
 
-  return <div ref={root} className={`shared-select${open ? " is-open" : ""}${className ? ` ${className}` : ""}`} onKeyDown={(event) => {
+  return <div ref={root} data-required-select={required && !disabled ? true : undefined} className={`shared-select${open ? " is-open" : ""}${className ? ` ${className}` : ""}`} onKeyDown={(event) => {
     if (!open || event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
@@ -240,7 +243,8 @@ export function EditorUnavailable({ closeHref }: { closeHref: string }) {
   return <EditorDialog title="Fiche indisponible" closeHref={closeHref}><EmptyState>{t("Cette fiche n’est plus disponible dans les données de l’établissement.")}</EmptyState></EditorDialog>;
 }
 
-export function EditorForm({ closeHref, onSave, afterSave, children, saveLabel = "Enregistrer", validateLabel }: {
+export function EditorForm({ closeHref, onSave, onSubmitAsync, afterSave, children, saveLabel = "Enregistrer", validateLabel }: {
+  onSubmitAsync?: (fields: FormData, validate: boolean) => Promise<void>;
   closeHref: string;
   onSave?: (data: ClinicData, fields: FormData, validate: boolean) => ClinicData;
   afterSave?: (data: ClinicData, fields: FormData) => Promise<void>;
@@ -258,16 +262,21 @@ export function EditorForm({ closeHref, onSave, afterSave, children, saveLabel =
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!onSave || !clinic || submitted.current) return;
+    if ((!onSave && !onSubmitAsync) || !clinic || submitted.current) return;
+    for (const select of event.currentTarget.querySelectorAll<HTMLElement>('[data-required-select="true"]')) {
+      if (!select.querySelector('input[type="hidden"]')) { setError(t("Veuillez remplir tous les champs obligatoires.")); select.querySelector('button')?.focus(); return; }
+    }
     const fields = new FormData(event.currentTarget);
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const validate = submitter instanceof HTMLButtonElement && submitter.value === "validate";
-    const failure = clinic.save((data) => onSave(data, fields, validate));
+    submitted.current = true;
+    const failure = onSubmitAsync ? null : clinic.save((data) => onSave!(data, fields, validate));
     setError(failure);
     if (!failure) {
       setSaved(true);
       try {
-        await clinic.flush();
+        if (onSubmitAsync) await onSubmitAsync(fields, validate);
+        else await clinic.flush();
         if (afterSave) await afterSave(clinic.data, fields);
         setSuccess(t("Modifications enregistrées avec succès."));
         submitted.current = true;
@@ -277,7 +286,7 @@ export function EditorForm({ closeHref, onSave, afterSave, children, saveLabel =
         setSaved(false);
         setError(cause instanceof Error && cause.message ? cause.message : t("L’enregistrement a échoué. Vérifiez la connexion au serveur et réessayez."));
       }
-    }
+    } else submitted.current = false;
   }
 
   return (
@@ -286,8 +295,8 @@ export function EditorForm({ closeHref, onSave, afterSave, children, saveLabel =
       {success && <p role="status" className="form-success">{success}</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       <footer className="editor-actions">
-        <button type="button" className="secondary-button" onClick={() => router.replace(closeHref, { scroll: false })}>{onSave ? t("Annuler") : t("Fermer")}</button>
-        {onSave && <button type="submit" disabled={saved} className={validateLabel ? "secondary-button" : "primary-button"}>{t(saveLabel)}</button>}
+        <button type="button" className="secondary-button" onClick={() => router.replace(closeHref, { scroll: false })}>{onSave || onSubmitAsync ? t("Annuler") : t("Fermer")}</button>
+        {(onSave || onSubmitAsync) && <button type="submit" disabled={saved} className={validateLabel ? "secondary-button" : "primary-button"}>{t(saveLabel)}</button>}
         {validateLabel && <button type="submit" disabled={saved} value="validate" className="primary-button">{t(validateLabel)}</button>}
       </footer>
     </form>

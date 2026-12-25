@@ -24,6 +24,7 @@ test("platform totals count distinct accounts, attribute load and exclude unknow
   context.after(() => prisma.$disconnect());
   const rollback = new Error("Rollback test fixtures");
   await assert.rejects(prisma.$transaction(async tx => {
+    await tx.$executeRawUnsafe("SET LOCAL TIME ZONE 'Europe/Paris'");
     // Route the overview's nested read transaction to this uncommitted snapshot.
     const read = () => readPlatformOverview({
       $transaction: (query: (client: Prisma.TransactionClient) => Promise<unknown>) => query(tx),
@@ -45,11 +46,11 @@ test("platform totals count distinct accounts, attribute load and exclude unknow
     const admin = await user(true);
     await tx.organizationMember.createMany({ data: [
       { organizationId: active.id, userId: multi.id, role: "DOCTOR" },
-      { organizationId: active.id, userId: multi.id, role: "ADMIN" },
+      { organizationId: active.id, userId: multi.id, role: "ORGANIZATION_ADMIN" },
       { organizationId: disabled.id, userId: multi.id, role: "DOCTOR" },
       { organizationId: disabled.id, userId: locked.id, role: "NURSE" },
       { organizationId: active.id, userId: locked.id, role: "NURSE", active: false },
-      { organizationId: disabled.id, userId: admin.id, role: "ADMIN" },
+      { organizationId: disabled.id, userId: admin.id, role: "ORGANIZATION_ADMIN" },
     ] });
     const doctor = await tx.doctor.create({ data: { userId: multi.id } });
     const patient = await tx.patient.create({ data: {

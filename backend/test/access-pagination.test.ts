@@ -1,0 +1,30 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ClinicService } from '../src/clinic/clinic.service';
+import { fixture, pgOptions, testDatabase } from './fixtures';
+
+test('PostgreSQL: page 2 includes row 101; filters cannot widen access; nurse sees linked team only', pgOptions, async t => {
+  const db = testDatabase(); t.after(() => db.$disconnect()); const f = await fixture(db); const other = await fixture(db); const clinic = new ClinicService(db);
+  const second = await f.actor('DOCTOR', f.doctor.permissions);
+  for (let i = 0; i < 105; i++) await db.patient.create({ data: { firstName: 'Same', lastName: 'Name', organizations: { create: { organizationId: f.org.id } }, doctorAssignments: { create: { organizationId: f.org.id, doctorId: f.doctor.doctorId!, statusParameterId: f.status.id } } } });
+  const a = await clinic.getPatients(f.doctor, { page: '1', limit: '100' }); const b = await clinic.getPatients(f.doctor, { page: '2', limit: '100' });
+  assert.equal(a.total, 106); assert.equal(a.items.length, 100); assert.equal(b.items.length, 6);
+  assert.equal(new Set([...a.items, ...b.items].map(p => p.id)).size, 106);
+  await assert.rejects(clinic.getPatients(f.doctor, { page: '2oops' }), BadRequestException);
+  await assert.rejects(clinic.getPatients(f.doctor, { identifierType: 'CIN', identifierValue: 'x' }), BadRequestException);
+  await db.consultation.create({ data: { organizationId: f.org.id, doctorId: second.doctorId!, patientId: f.patient.id, notes: 'Must remain private' } });
+  assert.equal((await clinic.getConsultations(f.doctor, { doctorId: second.doctorId! })).total, 0);
+  await db.appointment.create({ data: { organizationId: f.org.id, doctorId: second.doctorId!, patientId: f.patient.id, startsAt: new Date('2035-01-01'), endsAt: new Date('2035-01-01T01:00Z') } });
+  assert.equal((await clinic.getAppointments(f.doctor, { doctorId: second.doctorId! })).total, 0);
+  await assert.rejects(clinic.saveContext(f.org.id, { patients: [{ id: other.patient.id, firstName: 'Attempt', lastName: 'Overwrite' }] }, false, f.doctor), ForbiddenException);
+  const nurse = await f.actor('NURSE', ['patients:read', 'appointments:read']);
+  assert.equal((await clinic.getPatients(nurse, {})).total, 0);
+  await db.doctorNurse.create({ data: { organizationId: f.org.id, doctorId: f.doctor.doctorId!, nurseId: nurse.nurseId! } });
+  assert.equal((await clinic.getPatients(nurse, {})).total, 106);
+  assert.ok((await clinic.getPatients(nurse, {})).items.every(p => !p.phone && !p.cin));
+  await assert.rejects(clinic.getMedicalRecord(nurse, f.patient.id), ForbiddenException);
+  const admin = await f.actor('ORGANIZATION_ADMIN', ['documents:write', 'staff:write']);
+  await assert.rejects(clinic.getMedicalRecord(admin, f.patient.id), ForbiddenException);
+  await assert.rejects(clinic.saveContext(f.org.id, { patients: [{ id: f.patient.id, firstName: 'Denied', lastName: 'Write' }] }, false, admin), ForbiddenException);
+});

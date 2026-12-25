@@ -14,6 +14,7 @@ import { isAppointmentScheduled, saveConsultation } from "./rules";
 import { OperationEditor } from "./operations";
 import { AppointmentEditor } from "./agenda";
 import { useLanguage } from "../i18n";
+import { fetchMedicalRecord } from "./api-client";
 import { DocumentEditor, DocumentPreview } from "./documents";
 import { PatientEditor } from "./patients";
 
@@ -80,6 +81,7 @@ export function ConsultationsView({ editor, appointmentId, dossierId, patientId,
   const [dossierDocumentEditor, setDossierDocumentEditor] = useState(false);
   const [patientSafetyEditor, setPatientSafetyEditor] = useState(false);
   const [prescriptionMessage, setPrescriptionMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const [remoteDossier, setRemoteDossier] = useState<Awaited<ReturnType<typeof fetchMedicalRecord>> | null>(null);
   useEffect(() => {
     if (!prescriptionMessage || prescriptionMessage.error) return;
     const timeout = window.setTimeout(() => setPrescriptionMessage(null), 1500);
@@ -91,6 +93,13 @@ export function ConsultationsView({ editor, appointmentId, dossierId, patientId,
   useEffect(() => setHydrated(true), []);
   const scopedDoctor = hydrated && Boolean(session?.user.roles.includes("DOCTOR") && !session.user.isPlatformAdmin && !session.user.roles.includes("ADMIN"));
   const data = clinic?.data;
+  useEffect(() => {
+    const patient = dossierId && data?.medicalRecords.find((record) => record.id === dossierId)?.patientId;
+    if (!patient) { setRemoteDossier(null); return; }
+    let cancelled = false;
+    void fetchMedicalRecord(patient).then((result) => { if (!cancelled) setRemoteDossier(result); }).catch(() => { if (!cancelled) setRemoteDossier(null); });
+    return () => { cancelled = true; };
+  }, [data?.medicalRecords, dossierId]);
   // Un dossier médical reste lié à un patient et à un médecin en base, mais
   // l'écran de travail est regroupé par patient pour éviter les doublons.
   const uniquePatients = data ? Array.from(new Map(data.patients.map((patient) => [patient.id, patient])).values()) : [];
@@ -115,9 +124,9 @@ export function ConsultationsView({ editor, appointmentId, dossierId, patientId,
   const dossierPatient = dossier && data?.patients.find((entry) => entry.id === dossier.patientId);
   const dossierRecords = dossier && data ? data.medicalRecords.filter((entry) => entry.patientId === dossier.patientId) : [];
   const dossierRecordIds = new Set(dossierRecords.map((entry) => entry.id));
-  const dossierAppointments = dossier && data ? data.appointments.filter((entry) => entry.patientId === dossier.patientId) : [];
+  const dossierAppointments = dossier && data ? (remoteDossier?.appointments ?? data.appointments.filter((entry) => entry.patientId === dossier.patientId)) : [];
   const dossierActiveAppointments = dossierAppointments.filter(isActiveDossierAppointment);
-  const dossierNotes = dossier && data ? data.consultations.filter((entry) => entry.patientId === dossier.patientId || (entry.medicalRecordId ? dossierRecordIds.has(entry.medicalRecordId) : false)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : [];
+  const dossierNotes = dossier && data ? (remoteDossier?.consultations ?? data.consultations.filter((entry) => entry.patientId === dossier.patientId || (entry.medicalRecordId ? dossierRecordIds.has(entry.medicalRecordId) : false))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : [];
   const dossierDoctors = dossier && data ? Array.from(new Set(dossierRecords.map((entry) => entry.doctorId))).map((id) => recordName(data.doctors, id)).filter((name) => name && name !== "—") : [];
   const dossierPastAppointments = [...dossierAppointments].filter((entry) => !isUpcomingAppointment(entry)).sort((a, b) => `${b.date}T${b.startTime}`.localeCompare(`${a.date}T${a.startTime}`));
   const dossierUpcomingAppointments = [...dossierAppointments].filter(isUpcomingAppointment).sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
@@ -126,8 +135,8 @@ export function ConsultationsView({ editor, appointmentId, dossierId, patientId,
   const filteredPastAppointments = dossierPastAppointments.filter(matchesAppointmentFilter);
   const filteredUpcomingAppointments = dossierUpcomingAppointments.filter(matchesAppointmentFilter);
   const filteredDossierNotes = dossierNotes.filter((entry) => matchesSearch(noteQuery, entry.diagnosis ?? "", entry.notes ?? "", entry.validatedAt ? "Validée" : "Brouillon"));
-  const dossierOperations = dossier && data ? data.operations.filter((entry) => entry.patientId === dossier.patientId) : [];
-  const dossierDocuments = dossier && data ? data.documents.filter((entry) => entry.patientId === dossier.patientId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : [];
+  const dossierOperations = dossier && data ? (remoteDossier?.operations ?? data.operations.filter((entry) => entry.patientId === dossier.patientId)) : [];
+  const dossierDocuments = dossier && data ? (remoteDossier?.documents ?? data.documents.filter((entry) => entry.patientId === dossier.patientId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : [];
   const filteredDossierOperations = dossierOperations.filter((entry) => matchesSearch(operationQuery, entry.title ?? "", operationStatuses[entry.status]?.label ?? "", formatDay(entry.date)));
   const dossierPastOperations = [...dossierOperations].filter((entry) => !isUpcomingSlot(entry)).sort((a, b) => `${b.date}T${b.startTime}`.localeCompare(`${a.date}T${a.startTime}`));
   const dossierUpcomingOperations = [...dossierOperations].filter(isUpcomingSlot).sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));

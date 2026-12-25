@@ -19,9 +19,8 @@ function redirectToLogin() {
 }
 
 function changeOrganizationSession(session: AuthSession) {
-  // Recreate the clinic provider and its in-memory records for the selected establishment.
-  window.sessionStorage.setItem(key, JSON.stringify(session));
-  window.location.replace(isPatientOnly(session) ? "/patient/rendez-vous" : `${window.location.pathname}${window.location.search}`);
+  // Update the in-memory session and let the clinic provider reload its organization context.
+  setAuthSession(session);
 }
 
 export async function refreshAuthSession(apiBase: string) {
@@ -55,7 +54,11 @@ export async function switchAuthOrganization(apiBase: string, organizationId: st
   const startingSession = getAuthSession();
   organizationSwitchInFlight = (async () => {
     const current = refreshInFlight ? await refreshInFlight : startingSession;
-    if (!current || current.user.organizationId === organizationId || current.user.organizationId !== startingSession?.user.organizationId) return current;
+    if (!current) return null;
+    if (current.user.organizationId === organizationId) {
+      setAuthSession(current);
+      return current;
+    }
 
     const response = await fetch(`${apiBase.replace(/\/$/, "")}/auth/organization`, {
       method: "POST", credentials: "include", headers: { "content-type": "application/json" },
@@ -76,11 +79,12 @@ export async function authenticatedFetch(apiBase: string, path: string, init: Re
   const base = apiBase.replace(/\/$/, "");
   const session = getAuthSession();
   const headers = new Headers(init.headers);
+  if (init.method && !["GET", "HEAD", "OPTIONS"].includes(init.method.toUpperCase()) && !headers.has("Idempotency-Key")) headers.set("Idempotency-Key", crypto.randomUUID());
   if (session?.accessToken) headers.set("authorization", `Bearer ${session.accessToken}`);
   const request = () => fetch(`${base}${path}`, { ...init, headers, credentials: "include" });
   let response: Response;
   try { response = await request(); } catch (error) { throw error; }
-  if (![401, 403].includes(response.status) || (path.startsWith("/auth/") && path !== "/auth/profile")) return response;
+  if (response.status !== 401 || (path.startsWith("/auth/") && path !== "/auth/profile")) return response;
   const renewed = await refreshAuthSession(base);
   if (!renewed) { redirectToLogin(); return response; }
   if (session && (renewed.user.id !== session.user.id || renewed.user.organizationId !== session.user.organizationId)) return response;

@@ -5,6 +5,19 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 export type Language = "fr" | "en";
 
 const english: Record<string, string> = {
+  "Équipes de soins": "Care teams",
+  "Associez les infirmiers aux médecins. Chaque infirmier voit uniquement les patients de son équipe.": "Assign nurses to doctors. Each nurse can only see patients in their care team.",
+  "Infirmiers de l’équipe": "Team nurses",
+  "Sélectionner les infirmiers": "Select nurses",
+  "Enregistrer l’équipe": "Save team",
+  "Équipe enregistrée.": "Team saved.",
+  "Impossible de charger l’équipe.": "Unable to load the care team.",
+  "Impossible d’enregistrer l’équipe.": "Unable to save the care team.",
+  "Impossible de charger la liste. Réessayez.": "Unable to load the list. Please try again.",
+  "Certains patients n’ont pas pu être archivés. Actualisez la liste avant de réessayer.": "Some patients could not be archived. Refresh the list before trying again.",
+  "Veuillez remplir tous les champs obligatoires.": "Please complete all required fields.",
+  "Le fichier doit faire moins de 50 Mo.": "The file must be smaller than 50 MB.",
+  "Impossible de lire le fichier.": "Unable to read the file.",
   "Numéro de passage": "Queue number",
   "Quand ?": "When?",
   "Choisissez la fenêtre à consulter": "Choose the time window to view",
@@ -39,6 +52,16 @@ const english: Record<string, string> = {
   "Rechercher dans l’aide": "Search help",
   "Aucune aide ne correspond à votre recherche.": "No help matches your search.",
   "Pilotage de l’établissement": "Organization operations",
+  "Répartition des rendez-vous": "Appointment statistics",
+  "Par type de rendez-vous": "By appointment type",
+  "Vue d’ensemble du jour": "Today’s overview",
+  "Prochains rendez-vous et activité": "Upcoming appointments and activity",
+  "Ouvrir l’agenda": "Open schedule",
+  "Aucun rendez-vous aujourd’hui": "No appointments today",
+  "La journée est libre pour le moment.": "The day is clear for now.",
+  "Administrateur du cabinet": "Cabinet administrator",
+  "rôle système": "system role",
+  "Rôle personnalisé": "Custom role",
   "Une vue opérationnelle sur les équipes, les flux et la capacité de l’établissement.": "An operational view of teams, workload and organization capacity.",
   "Gérer l’équipe": "Manage team",
   "Fiches accessibles": "Accessible records",
@@ -612,6 +635,16 @@ const english: Record<string, string> = {
   "Sélectionnez au moins un pays pour l’établissement.": "Select at least one country for the organization.",
   "Aucun pays disponible.": "No countries available.",
   "Ajouter un pays": "Add a country",
+  "Ajouter un établissement": "Add an organization",
+  "Modifier un établissement": "Edit an organization",
+  "ÉTAPE 1": "STEP 1", "ÉTAPE 2": "STEP 2", "ÉTAPE 3": "STEP 3",
+  "Identifier le patient": "Identify the patient",
+  "La recherche se lance automatiquement pour éviter les doublons.": "The search starts automatically to prevent duplicates.",
+  "Type d’identifiant": "Identifier type", "Numéro d’identifiant": "Identifier number",
+  "Patient existant prérempli": "Existing patient prefilled",
+  "Informations personnelles": "Personal information", "Informations médicales": "Medical information",
+  "Non renseigné": "Not specified",
+  "Aucune allergie connue ou préciser les allergies": "No known allergies or specify allergies",
   "Modifier un pays": "Edit a country",
   "Filtrer les pays": "Filter countries",
   "Filtrer par pays": "Filter by country",
@@ -790,9 +823,9 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>("fr");
-  activeLanguage = language;
   useEffect(() => {
-    const saved = window.localStorage.getItem("maclinique-language");
+    let saved: string | null = null;
+    try { saved = window.localStorage.getItem("maclinique-language"); } catch { /* Storage may be disabled. */ }
     const next: Language = saved === "en" ? "en" : "fr";
     activeLanguage = next;
     setLanguageState(next);
@@ -801,10 +834,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const setLanguage = (next: Language) => {
     activeLanguage = next;
     setLanguageState(next);
-    window.localStorage.setItem("maclinique-language", next);
+    try { window.localStorage.setItem("maclinique-language", next); } catch { /* Keep the language in memory. */ }
     document.documentElement.lang = next;
   };
-  const value = useMemo(() => ({ language, setLanguage, t: translate }), [language]);
+  const value = useMemo(() => ({ language, setLanguage, t: (key: string) => language === "en" ? english[key] ?? key : key }), [language]);
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
