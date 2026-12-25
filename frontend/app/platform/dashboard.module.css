@@ -316,3 +316,14 @@
   .home .kpi { transition: none; }
   .iconButton:disabled svg { animation: none; }
 }
+
+.distributionHeading { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 14px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.distributionHeading h3 { margin: 0; font-size: .9rem; }
+.distributionHeading small { color: var(--muted); font-size: .72rem; }
+.distributionTable { display: grid; gap: 6px; margin-top: 10px; }
+.distributionRow { display: grid; grid-template-columns: minmax(150px, 1fr) auto; gap: 2px 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 9px; background: var(--surface); }
+.distributionRow > span { min-width: 0; display: flex; flex-direction: column; }
+.distributionRow b { font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.distributionRow small, .distributionRow em { color: var(--muted); font-size: .68rem; font-style: normal; }
+.distributionRow strong { font-size: .85rem; color: var(--ink); }
+.distributionRow em { grid-column: 1 / -1; }

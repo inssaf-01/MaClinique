@@ -1027,10 +1027,10 @@ html.dark-mode .date-tile strong, html.dark-mode .date-tile span { color: inheri
 html.dark-mode .operation-card { background: linear-gradient(110deg, #152f3d, #142936) !important; }
 html.dark-mode .operation-card:hover { border-color: #4a8587; background: #193745 !important; }
 html.dark-mode .dashboard-grid > .panel, html.dark-mode .bottom-grid > .panel { box-shadow: 0 10px 26px #00000020; }
-.available-slots-hero { display: flex; align-items: center; gap: 14px; margin: -20px -20px 20px; padding: 22px 24px; border-bottom: 1px solid #d5e8e9; background: radial-gradient(circle at 92% 10%, #b9f0e633, transparent 32%), linear-gradient(115deg, #eaf9f7, #f5fbfc 58%, #eef7fb); }
-.available-slots-hero-icon { display: grid; place-items: center; width: 48px; height: 48px; flex: 0 0 48px; border-radius: 14px; color: #087a76; background: #fff; box-shadow: 0 8px 18px #087a7622; }
+.available-slots-hero { display: flex; align-items: center; gap: 12px; margin: -20px -20px 14px; padding: 14px 20px; border-bottom: 1px solid #d5e8e9; background: radial-gradient(circle at 92% 10%, #b9f0e633, transparent 32%), linear-gradient(115deg, #eaf9f7, #f5fbfc 58%, #eef7fb); }
+.available-slots-hero-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 40px; border-radius: 11px; color: #087a76; background: #fff; box-shadow: 0 6px 14px #087a7622; }
 .available-slots-kicker { display: block; margin-bottom: 4px; color: #087a76; font-size: 10px; font-weight: 800; letter-spacing: .12em; }
-.available-slots-hero h2 { margin: 0; color: #173852; font-size: 21px; letter-spacing: -.03em; }
+.available-slots-hero h2 { margin: 0; color: #173852; font-size: 18px; letter-spacing: -.03em; }
 .available-slots-hero p { margin: 4px 0 0; color: #526a7e; font-size: 12px; }
 .available-slots-total { display: grid; margin-left: auto; min-width: 104px; padding: 10px 14px; border: 1px solid #bfe2df; border-radius: 12px; background: #ffffffb8; text-align: center; }
 .available-slots-total strong { color: #087a76; font-size: 24px; line-height: 1; }
@@ -1050,6 +1050,10 @@ html.dark-mode .dashboard-grid > .panel, html.dark-mode .bottom-grid > .panel { 
 .available-slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; padding: 13px; }
 .available-slot-card { display: grid; gap: 12px; padding: 14px; border: 1px solid #dce8ee; border-radius: 12px; background: #fff; box-shadow: 0 4px 12px #17385208; transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
 .available-slot-card:hover { border-color: #75cfc7; box-shadow: 0 8px 18px #087a7619; transform: translateY(-2px); }
+.available-slot-card.slot-appointment { background: #fff7f5; border-color: #f2c5bd; }
+.available-slot-card.slot-operation { background: #f5f1ff; border-color: #d5c6f2; }
+.available-slot-status { display: block; padding: 9px 12px; border-radius: 8px; text-align: center; font-weight: 700; color: #8b4038; background: #ffe5df; }
+.slot-operation .available-slot-status { color: #664a9d; background: #e9defd; }
 .available-slot-time { display: flex; align-items: center; gap: 6px; color: #087a76; }
 .available-slot-time strong { font-size: 19px; letter-spacing: -.03em; }
 .available-slot-time span { color: #60788a; font-size: 12px; }

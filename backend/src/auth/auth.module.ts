@@ -5,5 +5,5 @@ import { AuthService } from "./auth.service";
 import { PasswordResetService } from "./password-reset.service";
 import { ResetMailer } from "./reset-mailer.service";
 
-@Module({ controllers: [AuthController], providers: [AuthService, AuthGuard, PasswordResetService, ResetMailer], exports: [AuthService, AuthGuard] })
+@Module({ controllers: [AuthController], providers: [AuthService, AuthGuard, PasswordResetService, ResetMailer], exports: [AuthService, AuthGuard, PasswordResetService] })
 export class AuthModule {}

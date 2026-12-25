@@ -387,7 +387,7 @@ export class AdminService {
 
   async setRolePermissions(role: string, codes: string[]) {
     const db = this.prisma as any;
-    const validRoles = ["ADMIN", "DOCTOR", "NURSE", "SECRETARY"];
+    const validRoles = ["ORGANIZATION_ADMIN", "CABINET_ADMIN", "DOCTOR", "NURSE", "SECRETARY"];
     if (!validRoles.includes(role)) throw new NotFoundException("Rôle introuvable.");
     const permissions = await db.permission.findMany({ where: { code: { in: codes }, isActive: true } });
     await db.$transaction([

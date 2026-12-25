@@ -81,7 +81,7 @@ export class ClinicService {
       select: { organizationId: true, role: true },
       orderBy: { organization: { name: "asc" } },
     });
-    const multiOrganizationDoctor = user.roles.includes("DOCTOR") && !user.roles.includes("ADMIN") && links.length > 1;
+    const multiOrganizationDoctor = user.roles.includes("DOCTOR") && !user.roles.includes("ORGANIZATION_ADMIN") && !user.roles.includes("CABINET_ADMIN") && links.length > 1;
     const allowed = multiOrganizationDoctor ? links : links.filter((link) => link.organizationId === user.organizationId);
     return Promise.all(allowed.map((link) => this.getContext(link.organizationId, {
       ...user,
@@ -158,11 +158,11 @@ export class ClinicService {
     const activeAppointments = organization.appointments.filter((entry) => !archivedPatientIds.has(entry.patientId));
     const activeConsultations = initialConsultations.filter((entry) => !archivedPatientIds.has(entry.patientId));
     const activeOperations = organization.operations.filter((entry) => !archivedPatientIds.has(entry.patientId));
-    const nurseProfile = user?.roles.includes("NURSE") && !user.isPlatformAdmin && !user.roles.includes("ADMIN")
+    const nurseProfile = user?.roles.includes("NURSE") && !user.isPlatformAdmin && !user.roles.includes("ORGANIZATION_ADMIN") && !user.roles.includes("CABINET_ADMIN")
       ? await this.prisma.nurse.findUnique({ where: { userId: user.userId }, select: { id: true } })
       : null;
-    const scopedDoctorId = user?.doctorId && !user.isPlatformAdmin && !user.roles.includes("ADMIN") ? user.doctorId : null;
-    const scopedNurseId = user?.roles.includes("NURSE") && !user.isPlatformAdmin && !user.roles.includes("ADMIN") ? user.nurseId ?? nurseProfile?.id ?? null : null;
+    const scopedDoctorId = user?.doctorId && !user.isPlatformAdmin && !user.roles.includes("ORGANIZATION_ADMIN") && !user.roles.includes("CABINET_ADMIN") ? user.doctorId : null;
+    const scopedNurseId = user?.roles.includes("NURSE") && !user.isPlatformAdmin && !user.roles.includes("ORGANIZATION_ADMIN") && !user.roles.includes("CABINET_ADMIN") ? user.nurseId ?? nurseProfile?.id ?? null : null;
     const assignedPatientIds = scopedDoctorId
       ? new Set((await this.prisma.patientDoctor.findMany({
           where: { organizationId, doctorId: scopedDoctorId, statusParameter: { category: "PATIENT_DOCTOR_STATUS", code: "ACTIVE", isActive: true } },
@@ -199,7 +199,7 @@ export class ClinicService {
     const activePatientLinks = organization.patientLinks.filter((link) => !(link as any).isArchived);
     const visiblePatientLinks = scopedDoctorId ? activePatientLinks.filter(({ patient }) => visiblePatientIds.has(patient.id)) : activePatientLinks;
     const archivedPatientLinks = organization.patientLinks.filter((link) => (link as any).isArchived && (!scopedDoctorId || doctorPatientIds?.has(link.patient.id)));
-    const restrictedNurse = Boolean(user?.roles.includes("NURSE") && !user.roles.includes("ADMIN") && !user.isPlatformAdmin);
+    const restrictedNurse = Boolean(user?.roles.includes("NURSE") && !user.roles.includes("ORGANIZATION_ADMIN") && !user.roles.includes("CABINET_ADMIN") && !user.isPlatformAdmin);
     const mapPatient = ({ patient, isArchived }: { patient: any; isArchived: boolean }) => ({ id: patient.id, firstName: patient.firstName, lastName: patient.lastName, dateOfBirth: patient.dateOfBirth?.toISOString().slice(0, 10) ?? "", phone: restrictedNurse ? "" : patient.phone ?? "", bloodGroup: decryptField(patient.bloodGroup) ?? "", allergies: decryptField(patient.allergies) ?? "", cin: restrictedNurse ? "" : decryptField(patient.cin) ?? "", passportCode: restrictedNurse ? "" : decryptField(patient.passportCode) ?? "", isArchived });
     // Un médecin reste limité à ses propres dossiers et opérations, mais doit
     // pouvoir identifier ses collègues pour composer l'équipe opératoire.
@@ -241,7 +241,7 @@ export class ClinicService {
     // ou après un changement d'établissement).
     const document = await this.prisma.documentReference.findUnique({ where: { id: documentId }, select: { id: true, organizationId: true, doctorId: true, isPrivate: true } });
     if (!document || !await this.canWriteDocumentsFromDatabase(user, document.organizationId)) this.forbidden();
-    if (!document || (!user.isPlatformAdmin && !user.roles.includes("ADMIN") && document.doctorId !== user.doctorId)) this.forbidden();
+    if (!document || (!user.isPlatformAdmin && !user.roles.includes("ORGANIZATION_ADMIN") && !user.roles.includes("CABINET_ADMIN") && document.doctorId !== user.doctorId)) this.forbidden();
     return this.prisma.documentReference.update({ where: { id: document.id }, data: { content: Buffer.from(encryptBytes(content)), mimeType: input.mimeType?.trim().slice(0, 120) || "application/octet-stream", sizeBytes: content.length }, select: { id: true, mimeType: true, sizeBytes: true } });
   }
 
@@ -249,7 +249,7 @@ export class ClinicService {
     if (!user.organizationId || !await this.canReadDocumentsFromDatabase(user, user.organizationId)) this.forbidden();
     const document = await this.prisma.documentReference.findFirst({ where: { id: documentId, organizationId: user.organizationId }, select: { content: true, mimeType: true, title: true, doctorId: true, isPrivate: true } });
     if (!document || !document.content) throw new NotFoundException("Fichier introuvable.");
-    const canSee = user.isPlatformAdmin || user.roles.includes("ADMIN") || document.doctorId === user.doctorId || (!document.isPrivate && user.roles.includes("DOCTOR"));
+    const canSee = user.isPlatformAdmin || user.roles.includes("ORGANIZATION_ADMIN") || user.roles.includes("CABINET_ADMIN") || document.doctorId === user.doctorId || (!document.isPrivate && user.roles.includes("DOCTOR"));
     if (!canSee) this.forbidden();
     return { content: decryptBytes(Buffer.from(document.content)), mimeType: document.mimeType ?? "application/octet-stream", title: decryptField(document.title) ?? "document" };
   }
@@ -282,7 +282,7 @@ export class ClinicService {
     const data = payload as { organization?: { countryIds?: unknown }; medications?: any[]; rooms?: any[]; patients?: any[]; appointments?: any[]; consultations?: any[]; operations?: any[]; inventory?: any[]; stockMovements?: any[]; documents?: unknown };
     if (data.documents !== undefined && !Array.isArray(data.documents)) throw new BadRequestException("Références de documents invalides.");
     const documents = (data.documents ?? []).map(parseDocument);
-    const scopedDoctorId = user.doctorId && !user.isPlatformAdmin && !user.roles.includes("ADMIN") ? user.doctorId : undefined;
+    const scopedDoctorId = user.doctorId && !user.isPlatformAdmin && !user.roles.includes("ORGANIZATION_ADMIN") && !user.roles.includes("CABINET_ADMIN") ? user.doctorId : undefined;
     await this.prisma.$transaction(async (tx) => {
       // Verify the persisted owner before applying any changes from the context.
       if (documents.length) {

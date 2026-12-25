@@ -11,7 +11,8 @@ import { useLanguage } from "../i18n";
 const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api").replace(/\/$/, "");
 const organizationId = process.env.NEXT_PUBLIC_ORGANIZATION_ID ?? "";
 const organizationRoleOptions = [
-  { value: "ADMIN", label: "Administrateur de l’établissement" },
+  { value: "ORGANIZATION_ADMIN", label: "Administrateur de l’établissement" },
+  { value: "CABINET_ADMIN", label: "Administrateur du cabinet" },
   { value: "DOCTOR", label: "Médecin" },
   { value: "NURSE", label: "Infirmier" },
   { value: "SECRETARY", label: "Secrétaire" },

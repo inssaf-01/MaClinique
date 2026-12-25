@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PasswordResetEventType, Prisma } from "@prisma/client";
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -48,6 +48,20 @@ export class PasswordResetService {
     private readonly prisma: PrismaService,
     private readonly mailer: ResetMailer,
   ) {}
+
+  async issueAdminCode(userId: string, organizationId?: string): Promise<{ email: string; code: string; expiresAt: Date }> {
+    const secret = process.env.PASSWORD_RESET_SECRET?.trim() || process.env.AUTH_SECRET?.trim() || "";
+    if (Buffer.byteLength(secret) < 32 || secret === "change-this-secret-in-development-and-production") throw new ServiceUnavailableException("La réinitialisation du mot de passe est indisponible.");
+    const result = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { id: true, email: true, authVersion: true, passwordHash: true } });
+      if (!user?.passwordHash) throw new NotFoundException("Utilisateur introuvable.");
+      if (organizationId && !(await tx.organizationMember.findFirst({ where: { userId, organizationId, active: true }, select: { id: true } }))) throw new NotFoundException("Utilisateur introuvable dans cet établissement.");
+      const id = randomUUID(); const code = String(randomInt(1_000_000)).padStart(6, "0"); const expiresAt = new Date(Date.now() + codeLifetime);
+      await tx.passwordResetChallenge.upsert({ where: { userId }, update: { id, emailKey: this.digest(secret, "email", user.email), codeDigest: this.digest(secret, "code", `${id}:${code}`), authVersion: user.authVersion, attempts: 0, expiresAt }, create: { userId, id, emailKey: this.digest(secret, "email", user.email), codeDigest: this.digest(secret, "code", `${id}:${code}`), authVersion: user.authVersion, expiresAt } });
+      return { email: user.email, code, expiresAt };
+    });
+    return result;
+  }
 
   async request(email: string, ip: string): Promise<{ ok: true }> {
     const identity = this.identity(email, ip);
@@ -107,7 +121,7 @@ export class PasswordResetService {
         if (expected.length === proposed.length && timingSafeEqual(expected, proposed)) {
           await tx.user.update({
             where: { id: user.id },
-            data: { passwordHash: await hashPassword(password), authVersion: { increment: 1 } },
+            data: { passwordHash: await hashPassword(password), authVersion: { increment: 1 }, isActive: true, failedLoginAttempts: 0, lockedAt: null },
           });
           await tx.refreshToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: now } });
           await tx.passwordResetChallenge.delete({ where: { userId: user.id } });

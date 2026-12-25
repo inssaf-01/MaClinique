@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowUpRight, Building2, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, CircleAlert,
-  Clock3, Files, Info, MailWarning, RefreshCw, ShieldAlert, UserRound, Users, UserRoundX, type LucideIcon,
+  ArrowUpRight, Building2, CalendarDays, CheckCircle2, ChevronRight, CircleAlert,
+  Clock3, Files, MailWarning, RefreshCw, ShieldAlert, UserRound, Users, UserRoundX, type LucideIcon,
 } from "lucide-react";
 import { authenticatedFetch } from "../auth-client";
 import { SelectMenu } from "../shared/components";
@@ -184,14 +184,6 @@ export function PlatformDashboard() {
         <OrganizationRanking data={current} view={setScope} />
         <FollowUp data={current} open={setScope} details={() => setDetails(true)} />
       </div>
-      <details className={s.notes}>
-        <summary><Info size={15} />{text("Périmètre et méthode de calcul", "Scope and definitions")}<ChevronDown size={14} /></summary>
-        <p>{text("Les ajouts (+) couvrent la période du ", "Additions (+) cover ")}{date(current.start, true)} – {date(current.asOf, true)}.
-          {" "}{text("Les pourcentages comparent les créations avec la période précédente. Les totaux incluent les établissements inactifs et les enregistrements sans date. Les tendances utilisent uniquement les dates de création connues.", "Percentages compare additions with the previous period. Totals include inactive organizations and undated entries. Trends use known creation dates only.")}</p>
-        <p>{text("Chaque compte et chaque patient sont comptés une fois. Un utilisateur peut cumuler des rôles, y compris des rattachements archivés. Administrateurs de plateforme", "Accounts and patients are counted once each. Users can hold multiple roles, including archived memberships. Platform administrators")} · {number(current.accounts.platformAdmins)}.</p>
-        <p>{text("L’activité regroupe les créations de rendez-vous, consultations, opérations, ordonnances et références de documents, hors archives. Les documents sont suivis depuis l’activation de leur enregistrement.", "Activity includes newly created appointments, consultations, procedures, prescriptions and document references, excluding archives. Document tracking starts when reference storage is enabled.")}</p>
-      </details>
-
       {scope && <OrganizationsDialog data={current} scope={scope} close={() => setScope(null)} />}
       {details && <ServiceDetails health={current.health} runtime={current.runtime} onClose={() => setDetails(false)} />}
     </>}

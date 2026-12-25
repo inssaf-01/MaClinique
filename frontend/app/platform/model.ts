@@ -15,6 +15,7 @@ export type Overview = {
   accounts: { total: number; admins: number; platformAdmins: number; doctors: number; inactive: number };
   patients: number; organizations: Organization[]; history: Day[];
   volumes: Omit<Volumes, "documents"> & { documents: number | null };
+  reservationBreakdown: Array<{ organizationId: string; organizationName: string; doctorId: string; doctorName: string; type: string; total: number; recent: number }>;
   failedEmails: number; undated: number; health: DatabaseHealth; runtime: Runtime;
 };
 

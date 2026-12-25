@@ -33,7 +33,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
   const isPlatformAdmin = session?.user.isPlatformAdmin ?? false;
   const roles = session?.user.roles ?? [];
   const permissions = session?.user.permissions ?? [];
-  const isOrganizationAdmin = roles.includes("ADMIN");
+  const isOrganizationAdmin = roles.includes("ORGANIZATION_ADMIN") || roles.includes("CABINET_ADMIN");
   const isNurse = roles.includes("NURSE") && !isOrganizationAdmin && !isPlatformAdmin;
   const patientOnly = isPatientOnly(session);
   const home = patientOnly ? "/patient/rendez-vous" : "/";

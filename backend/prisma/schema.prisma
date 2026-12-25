@@ -12,6 +12,9 @@ model User {
   email             String               @unique
   displayName       String
   passwordHash      String?
+  isActive          Boolean              @default(true)
+  failedLoginAttempts Int                 @default(0)
+  lockedAt          DateTime?
   authVersion       Int                  @default(0)
   isPlatformAdmin   Boolean              @default(false)
   createdAt         DateTime             @default(now())
@@ -209,6 +212,7 @@ model OrganizationRole {
   label          String
   isActive       Boolean              @default(true)
   isDefault      Boolean              @default(false)
+  isSystem       Boolean              @default(false)
   sortOrder      Int                  @default(0)
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
@@ -259,6 +263,7 @@ model Doctor {
   medicalRecords MedicalRecord[]
   documents      DocumentReference[]
   patientAssignments PatientDoctor[]
+  nurseObservations NurseObservation[]
 }
 
 model Nurse {
@@ -267,6 +272,8 @@ model Nurse {
   department  String?
   user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   teamEntries OperationTeam[]
+  observations NurseObservation[] @relation("AssignedNurseObservations")
+  createdObservations NurseObservation[] @relation("CreatedNurseObservations")
 }
 
 model Department {
@@ -334,6 +341,33 @@ model Patient {
   organizations PatientOrganization[]
   doctorAssignments PatientDoctor[]
   archives      PatientArchive[]
+  nurseObservations NurseObservation[]
+}
+
+model NurseObservation {
+  id String @id @default(uuid()) @db.Uuid
+  patientId String @db.Uuid
+  nurseId String @db.Uuid
+  doctorId String @db.Uuid
+  createdById String @db.Uuid
+  title String
+  content String
+  status NurseObservationStatus @default(PENDING)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  nurse Nurse @relation("AssignedNurseObservations", fields: [nurseId], references: [id], onDelete: Restrict)
+  doctor Doctor @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  createdBy Nurse @relation("CreatedNurseObservations", fields: [createdById], references: [id], onDelete: Restrict)
+  @@index([patientId, createdAt])
+  @@index([nurseId, status, createdAt])
+  @@index([doctorId, createdAt])
+}
+
+enum NurseObservationStatus {
+  PENDING
+  ACKNOWLEDGED
+  COMPLETED
 }
 
 enum PatientArchiveReason {
@@ -488,10 +522,10 @@ model Appointment {
   statusParameter Parameter?         @relation("AppointmentStatusParameter", fields: [statusParameterId], references: [id], onDelete: Restrict)
 
   @@index([organizationId, startsAt])
-  @@index([doctorId, startsAt])
+  @@index([doctorId, startsAt, endsAt, status])
   @@index([patientId, startsAt])
   @@index([departmentId])
-  @@index([roomId])
+  @@index([roomId, startsAt, endsAt, status])
   @@index([medicalRecordId])
 }
 
@@ -661,9 +695,9 @@ model Operation {
   statusParameter     Parameter?            @relation("OperationStatusParameter", fields: [statusParameterId], references: [id], onDelete: Restrict)
 
   @@index([organizationId, scheduledStart])
-  @@index([roomId, scheduledStart])
+  @@index([roomId, scheduledStart, scheduledEnd, status])
   @@index([patientId, scheduledStart])
-  @@index([responsibleDoctorId, scheduledStart])
+  @@index([responsibleDoctorId, scheduledStart, scheduledEnd, status])
   @@index([departmentId])
   @@index([consultationId])
 }
@@ -791,7 +825,9 @@ enum OrganizationType {
 }
 
 enum OrganizationMemberRole {
-  ADMIN
+  ADMIN // deprecated: migrate existing memberships to ORGANIZATION_ADMIN
+  ORGANIZATION_ADMIN
+  CABINET_ADMIN
   DOCTOR
   NURSE
   SECRETARY

@@ -35,11 +35,19 @@ export class AuthService {
 
   async login(email: string, password: string) {
     const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() }, include: sessionIncludes });
+    if (user && (!user.isActive || user.lockedAt)) throw new UnauthorizedException("Compte désactivé après trop de tentatives. Contactez un administrateur.");
     const { valid, needsUpgrade } = await verifyPassword(password, user?.passwordHash ?? dummyPasswordHash);
-    if (!user?.passwordHash || !valid) throw new UnauthorizedException("Email ou mot de passe incorrect.");
-    const session = await this.createSession(user);
+    if (!user?.passwordHash || !valid) {
+      if (user) {
+        const attempts = user.failedLoginAttempts + 1;
+        await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: attempts, ...(attempts >= 5 ? { isActive: false, lockedAt: new Date() } : {}) } });
+      }
+      throw new UnauthorizedException(user && user.failedLoginAttempts + 1 >= 5 ? "Compte désactivé après 5 tentatives incorrectes. Contactez un administrateur." : "Email ou mot de passe incorrect.");
+    }
+    const activeUser = user.failedLoginAttempts ? await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginAttempts: 0, lockedAt: null }, include: sessionIncludes }) : user;
+    const session = await this.createSession(activeUser);
     const upgradedHash = needsUpgrade ? await hashPassword(password) : undefined;
-    return { ...session, refreshToken: await this.createRefreshToken(user, undefined, upgradedHash) };
+    return { ...session, refreshToken: await this.createRefreshToken(activeUser, undefined, upgradedHash) };
   }
 
   async refresh(rawToken: string, preferredOrganizationId?: string, requireOrganization = false) {

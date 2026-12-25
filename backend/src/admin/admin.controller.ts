@@ -6,6 +6,7 @@ import { AuthGuard } from "../auth/auth.guard";
 import type { AuthUser } from "../auth/auth.types";
 import { AdminService } from "./admin.service";
 import { permissions } from "../auth/permissions";
+import { PasswordResetService } from "../auth/password-reset.service";
 
 const userRoles = [...Object.values(OrganizationMemberRole), "PLATFORM_ADMIN"];
 type UserRole = OrganizationMemberRole | "PLATFORM_ADMIN";
@@ -96,7 +97,13 @@ class RolePermissionsDto { @IsString({ each: true }) codes!: string[]; }
 @Controller("admin")
 @UseGuards(AuthGuard)
 export class AdminController {
-  constructor(private readonly admin: AdminService) {}
+  constructor(private readonly admin: AdminService, private readonly passwordReset: PasswordResetService) {}
+
+  @Post("users/:id/password-reset-code")
+  issuePasswordResetCode(@Req() request: Request & { user?: AuthUser }, @Param("id", new ParseUUIDPipe()) id: string) {
+    this.assertStaffAdmin(request.user);
+    return this.passwordReset.issueAdminCode(id, request.user?.isPlatformAdmin ? undefined : request.user?.organizationId);
+  }
 
   @Post("doctors")
   addDoctor(@Req() request: Request & { user?: AuthUser }, @Body() body: StaffDto) {
@@ -237,7 +244,7 @@ export class AdminController {
   setRolePermissions(@Req() request: Request & { user?: AuthUser }, @Param("role") role: string, @Body() body: RolePermissionsDto & { organizationId?: string }) { if (body.organizationId) { this.assertStaffAdmin(request.user); this.assertOrganizationScope(request.user!, body.organizationId); return this.admin.setOrganizationRolePermissions(body.organizationId, role.toUpperCase(), body.codes); } this.assertPlatformAdmin(request.user); return this.admin.setRolePermissions(role.toUpperCase(), body.codes); }
 
   private assertStaffAdmin(user?: AuthUser): asserts user is AuthUser {
-    if (!user?.isPlatformAdmin && !(user?.roles.includes("ADMIN") && user.permissions.includes(permissions.STAFF_WRITE))) throw new ForbiddenException("Privilège insuffisant pour gérer les professionnels.");
+    if (!user?.isPlatformAdmin && !(user?.roles.includes("ORGANIZATION_ADMIN") && user.permissions.includes(permissions.STAFF_WRITE))) throw new ForbiddenException("Privilège insuffisant pour gérer les professionnels.");
   }
 
   @Post("organizations/:organizationId/roles")

@@ -16,7 +16,7 @@ export default function DashboardPage() {
   const today = clinicDay();
   const session = getAuthSession();
   if (session?.user.isPlatformAdmin) return <PlatformDashboard />;
-  if (session?.user.roles.includes("ADMIN")) return <OrganizationAdminDashboard data={clinic?.data ?? emptyClinicData} today={today} />;
+  if (session?.user.roles.includes("ORGANIZATION_ADMIN") || session?.user.roles.includes("CABINET_ADMIN")) return <OrganizationAdminDashboard data={clinic?.data ?? emptyClinicData} today={today} />;
   if (session?.user.roles.includes("NURSE")) return <NurseDashboard data={clinic?.data ?? emptyClinicData} today={today} />;
   if (session?.user.roles.includes("DOCTOR") && session.user.doctorId) return <DoctorDashboard data={clinic?.data ?? emptyClinicData} today={today} doctorId={session.user.doctorId} doctorName={session.user.name} />;
 

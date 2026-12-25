@@ -96,7 +96,6 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
   const singleDoctorOrganization = Boolean(displayData?.doctors.length === 1);
   const selected = displayData?.appointments.find((appointment) => appointment.id === editor);
   const editorData = selected?.organizationId ? contexts.find((entry) => entry.organization.id === selected.organizationId) ?? data : (initialOrganization && initialOrganization !== "all" ? contexts.find((entry) => entry.organization.id === initialOrganization) ?? data : data);
-  const doctorMatches = (displayData?.doctors ?? []).filter((entry) => matchesSearch(doctorSearch, entry.name)).slice(0, 6);
   const selectedDoctorName = displayData?.doctors.find((entry) => entry.id === doctor)?.name;
   const date = day ?? selected?.date ?? today;
   // An explicitly selected date determines the period it belongs to.
@@ -106,9 +105,11 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
     .filter((entry) => history ? historyStatuses.has(entry.status) : !historyStatuses.has(entry.status))
     .filter((entry) => activePeriod === "all" || (activePeriod === "past" ? entry.date < today : entry.date >= today))
     .filter((entry) => (!status || entry.status === status) && (!doctor || entry.doctorId === doctor) && (!type || entry.type === type) && matchesSearch(query, patientName(displayData?.patients ?? [], entry.patientId), entry.reason ?? "")) ?? [];
-  const appointments = filteredAppointments
-    .filter((entry) => !day || entry.date === day)
-    .sort(activePeriod === "past" ? (first, second) => bySchedule(second, first) : bySchedule);
+  const appointments = Array.from(new Map(
+    filteredAppointments
+      .filter((entry) => !day || entry.date === day)
+      .map((entry) => [`${entry.organizationId ?? "default"}-${entry.id}`, entry] as const),
+  ).values()).sort(activePeriod === "past" ? (first, second) => bySchedule(second, first) : bySchedule);
   const queueNumbers = new Map<string, number>();
   const queueCounters = new Map<string, number>();
   [...(displayData?.appointments ?? [])]
@@ -208,8 +209,7 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
           </div>
           {canFilterDoctors && !singleDoctorOrganization && view !== "available" && <div className="agenda-doctor-search" role="search">
             <div className="agenda-doctor-search-copy"><UserRound size={17} aria-hidden="true" /><div><strong>{t("Rechercher un médecin")}</strong><small>{t("Choisissez un médecin pour filtrer son agenda")}</small></div></div>
-            <div className="agenda-doctor-search-control"><SearchField label={t("Rechercher un médecin")} value={doctorSearch} onChange={(value) => { setDoctorSearch(value); setDoctor(""); }} /><button type="button" className="secondary-button" onClick={() => { setDoctor(""); setDoctorSearch(""); }}>{t("Tous les médecins")}</button></div>
-            {doctorSearch && <div className="agenda-doctor-suggestions" role="listbox" aria-label={t("Médecins correspondants")}>{doctorMatches.length ? doctorMatches.map((entry) => <button type="button" className={doctor === entry.id ? "active" : ""} key={entry.id} onClick={() => { setDoctor(entry.id); setDoctorSearch(entry.name); }}>{entry.name}</button>) : <span>{t("Aucun médecin correspondant")}</span>}</div>}
+            <div className="agenda-doctor-search-control"><SelectMenu className="agenda-doctor-select" ariaLabel={t("Rechercher un médecin")} value={doctor} onChange={(value) => { setDoctor(value); setDoctorSearch(value ? (displayData?.doctors.find((entry) => entry.id === value)?.name ?? "") : ""); }} options={[{ value: "", label: t("Tous les médecins") }, ...(displayData?.doctors ?? []).map((entry) => ({ value: entry.id, label: entry.name, translateLabel: false }))]} /></div>
             {selectedDoctorName && !doctorSearch && <span className="agenda-doctor-selected">{t("Médecin sélectionné")}: <b>{selectedDoctorName}</b></span>}
           </div>}
           {message && <p className="form-notice" role="status">{message}</p>}
@@ -230,14 +230,15 @@ export function AgendaView({ editor, initialStatus, initialDate, initialStartTim
             })}</div>
           </section> : <PaginatedTable
             key={`${activePeriod}-${day ?? ""}`}
-            headers={["N°", "Date et horaire", "Patient", "Type de rendez-vous", (scopedDoctor || soleDoctorAdmin) ? "Salle" : "Médecin et salle", "Statut", ...(!nurseOnly ? ["Actions"] : [])]}
+            headers={["N°", "Date et horaire", "Patient", ...(contexts.length > 1 ? ["Établissement"] : []), "Type de rendez-vous", (scopedDoctor || soleDoctorAdmin) ? "Salle" : "Médecin et salle", "Statut", ...(!nurseOnly ? ["Actions"] : [])]}
             items={appointments}
-            getKey={(appointment) => appointment.id}
+            getKey={(appointment) => `${appointment.organizationId ?? "default"}-${appointment.id}`}
             emptyLabel={day ? "Aucun rendez-vous pour cette date et ces filtres." : "Aucun rendez-vous ne correspond à ces filtres."}
-            renderRow={(appointment) => <tr key={appointment.id} className={appointment.type === "URGENT" ? "appointment-row-urgent" : undefined}>
+            renderRow={(appointment) => <tr key={`${appointment.organizationId ?? "default"}-${appointment.id}`} className={appointment.type === "URGENT" ? "appointment-row-urgent" : undefined}>
               <td><span className="queue-number" title={t("Numéro de passage")}>#{queueNumbers.get(appointment.id) ?? "—"}</span></td>
               <td className="cell-lines nowrap"><span>{formatDay(appointment.date)}</span><small>{appointment.startTime} – {appointment.endTime}</small><span className={`agenda-date-label ${appointment.date < today ? "past" : appointment.date === today ? "today" : "upcoming"}`}>{t(appointment.date < today ? "Passé" : appointment.date === today ? "Aujourd’hui" : "À venir")}</span></td>
               <th scope="row" className="cell-lines"><Link className="record-link" href={`${href}?fiche=${appointment.id}`} scroll={false} onClick={(event) => { if (appointment.organizationId && appointment.organizationId !== session?.user.organizationId) { event.preventDefault(); setSelectedOrganization(appointment.organizationId); void switchAuthOrganization(apiBase, appointment.organizationId); } }}>{patientName(displayData.patients, appointment.patientId)}</Link>{appointment.organizationName && contexts.length > 1 && <small className="agenda-organization-label">{appointment.organizationName}</small>}{appointment.type === "URGENT" && <span className="urgent-badge"><AlertTriangle size={13} aria-hidden="true" />{t("Urgence")}</span>}{appointment.reason && <small>{appointment.reason}</small>}</th>
+              {contexts.length > 1 && <td className="cell-lines"><span>{appointment.organizationName ?? "—"}</span></td>}
               <td>{t(appointmentTypes[appointment.type ?? "CONSULTATION"] ?? "Rendez-vous")}</td>
               <td className="cell-lines">{!(scopedDoctor || soleDoctorAdmin) && <span>{recordName(displayData.doctors, appointment.doctorId)}</span>}{appointment.roomId && <small>{recordName(displayData.rooms, appointment.roomId)}</small>}</td>
               <td>{nurseOnly ? <StatusPill {...appointmentStatuses[appointment.status]} /> : <StatusMenu appointment={appointment} onChange={(value) => changeStatus(appointment, value)} />}</td>
@@ -269,8 +270,10 @@ function AvailableSlotsView({ data, doctor, initialDate }: { data: ClinicData; d
   const overlaps = (date: string, from: number, to: number, slot: { date: string; startTime: string; endTime: string }) => slot.date === date && from < toMinutes(slot.endTime) && toMinutes(slot.startTime) < to;
   const availableContexts = contexts.filter((entry) => !selectedOrganization || entry.organization.id === selectedOrganization);
   const availableDoctors = [...new Map(availableContexts.flatMap((entry) => entry.doctors).map((entry) => [entry.id, entry])).values()];
-  const slots: { date: string; start: string; end: string; doctorId: string; roomId: string; doctorName: string; roomName: string; additionalRooms: string[]; organizationId: string; organizationName: string }[] = [];
+  const slots: { date: string; start: string; end: string; doctorId: string; roomId: string; doctorName: string; roomName: string; additionalRooms: string[]; organizationId: string; organizationName: string; state: "available" | "appointment" | "operation"; stateLabel?: string }[] = [];
   for (const context of availableContexts) {
+    const activeAppointments = context.appointments.filter((entry) => activeStatuses.has(entry.status));
+    const activeOperations = context.operations.filter((entry) => ["PLANNED", "CONFIRMED", "PREPARATION", "IN_PROGRESS"].includes(entry.status));
     const doctors = selectedDoctor ? context.doctors.filter((entry) => entry.id === selectedDoctor) : context.doctors;
     for (let offset = 0; offset < days; offset += 1) {
     const date = shiftDay(initialDate, offset);
@@ -278,11 +281,16 @@ function AvailableSlotsView({ data, doctor, initialDate }: { data: ClinicData; d
     if (weekday === 0 || weekday === 6) continue;
     for (const person of doctors) for (let from = start; from + Number(duration) <= end; from += Number(duration)) {
       const to = from + Number(duration);
-      const appointments = context.appointments.filter((entry) => activeStatuses.has(entry.status) && entry.doctorId === person.id);
-      const operations = context.operations.filter((entry) => [entry.responsibleDoctorId, ...entry.teamIds].includes(person.id) && ["PLANNED", "CONFIRMED", "PREPARATION", "IN_PROGRESS"].includes(entry.status));
-      if (appointments.some((entry) => overlaps(date, from, to, entry)) || operations.some((entry) => overlaps(date, from, to, entry))) continue;
-      const freeRooms = context.rooms.filter((roomEntry) => roomEntry.isActive !== false && !context.appointments.some((appointment) => activeStatuses.has(appointment.status) && appointment.roomId === roomEntry.id && overlaps(date, from, to, appointment)) && !context.operations.some((operation) => ["PLANNED", "CONFIRMED", "PREPARATION", "IN_PROGRESS"].includes(operation.status) && operation.roomId === roomEntry.id && overlaps(date, from, to, operation)));
-      if (freeRooms.length) slots.push({ date, start: minutesToTime(from), end: minutesToTime(to), doctorId: person.id, doctorName: person.name, roomId: freeRooms[0].id, roomName: freeRooms[0].name, additionalRooms: freeRooms.slice(1).map((room) => room.name), organizationId: context.organization.id ?? "", organizationName: context.organization.name });
+      const appointments = activeAppointments.filter((entry) => entry.doctorId === person.id);
+      const operations = activeOperations.filter((entry) => [entry.responsibleDoctorId, ...entry.teamIds].includes(person.id));
+      const blockingAppointment = appointments.find((entry) => overlaps(date, from, to, entry));
+      const blockingOperation = operations.find((entry) => overlaps(date, from, to, entry));
+      if (blockingAppointment || blockingOperation) {
+        slots.push({ date, start: minutesToTime(from), end: minutesToTime(to), doctorId: person.id, doctorName: person.name, roomId: "", roomName: "—", additionalRooms: [], organizationId: context.organization.id ?? "", organizationName: context.organization.name, state: blockingOperation ? "operation" : "appointment", stateLabel: blockingOperation ? "Opération" : "Rendez-vous" });
+        continue;
+      }
+      const freeRooms = context.rooms.filter((roomEntry) => roomEntry.isActive !== false && !activeAppointments.some((appointment) => appointment.roomId === roomEntry.id && overlaps(date, from, to, appointment)) && !activeOperations.some((operation) => operation.roomId === roomEntry.id && overlaps(date, from, to, operation)));
+      if (freeRooms.length) slots.push({ date, start: minutesToTime(from), end: minutesToTime(to), doctorId: person.id, doctorName: person.name, roomId: freeRooms[0].id, roomName: freeRooms[0].name, additionalRooms: freeRooms.slice(1).map((room) => room.name), organizationId: context.organization.id ?? "", organizationName: context.organization.name, state: "available" });
     }
     }
   }
@@ -294,7 +302,7 @@ function AvailableSlotsView({ data, doctor, initialDate }: { data: ClinicData; d
       <div className="available-slots-total"><strong>{slots.length}</strong><span>{t("créneaux trouvés")}</span></div>
     </div>
     <div className="available-slots-toolbar"><div><strong>{t("Vos critères de recherche")}</strong><p className="form-note">{t("Les rendez-vous actifs et les opérations impliquant le médecin sont automatiquement exclus.")}</p></div><div className="available-slots-controls">{contexts.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Établissement")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Établissement du créneau")} value={selectedOrganization} onChange={setSelectedOrganization} options={[{ value: "", label: t("Tous les établissements"), translateLabel: false }, ...contexts.map((entry) => ({ value: entry.organization.id ?? "", label: entry.organization.name, translateLabel: false }))]} /></div>}{data.doctors.length > 1 && <div className="available-filter available-filter-doctor"><span>{t("Médecin")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Médecin du créneau")} value={selectedDoctor} onChange={setSelectedDoctor} options={[{ value: "", label: t("Tous les médecins"), translateLabel: false }, ...availableDoctors.map((entry) => ({ value: entry.id, label: entry.name, translateLabel: false }))]} /></div>}<div className="available-filter"><span>{t("Durée")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Durée du créneau")} value={duration} onChange={setDuration} options={[{ value: "30", label: "30 min", translateLabel: false }, { value: "45", label: "45 min", translateLabel: false }, { value: "60", label: "1 h", translateLabel: false }, { value: "90", label: "1 h 30", translateLabel: false }]} /></div><div className="available-filter"><span>{t("Horizon")}</span><SelectMenu className="available-filter-menu" ariaLabel={t("Horizon de recherche")} value={String(days)} onChange={(value) => setDays(Number(value))} options={[{ value: "7", label: t("7 jours"), translateLabel: false }, { value: "14", label: t("14 jours"), translateLabel: false }, { value: "30", label: t("30 jours"), translateLabel: false }]} /></div></div></div>
-    {!grouped.length ? <EmptyState>{t("Aucun créneau disponible sur cet horizon.")}</EmptyState> : <div className="available-slots-days">{grouped.map(([date, daySlots], index) => <details className="available-day" key={date} open={index === 0}><summary className="available-day-heading"><div className="available-day-date"><span>{formatDay(date, { weekday: "short" })}</span><strong>{formatDay(date, { day: "numeric", month: "long" })}</strong></div><span className="available-day-count">{daySlots.length} {t(daySlots.length > 1 ? "créneaux" : "créneau")}</span><ChevronDown size={17} aria-hidden="true" /></summary><div className="available-slot-grid">{daySlots.map((slot) => <article className="available-slot-card" key={`${slot.organizationId}-${slot.date}-${slot.start}-${slot.doctorId}`}><div className="available-slot-time"><Clock3 size={16} aria-hidden="true" /><strong>{slot.start}</strong><span>– {slot.end}</span></div><div className="available-slot-details">{availableDoctors.length > 1 && <span><UserRound size={14} aria-hidden="true" />{slot.doctorName}</span>}{contexts.length > 1 && <span><MapPin size={14} aria-hidden="true" />{slot.organizationName}</span>}<span><MapPin size={14} aria-hidden="true" />{slot.roomName}{slot.additionalRooms.length > 0 && <small className="available-room-count">+{slot.additionalRooms.length} {t(slot.additionalRooms.length === 1 ? "salle disponible" : "salles disponibles")}</small>}</span></div><Link className="available-slot-action" href={`${href}?nouveau=1&jour=${slot.date}&debut=${slot.start}&fin=${slot.end}&medecin=${slot.doctorId}&etablissement=${slot.organizationId}`} onClick={(event) => { if (slot.organizationId !== getAuthSession()?.user.organizationId) { event.preventDefault(); void switchAuthOrganization(apiBase, slot.organizationId).then(() => window.location.assign(event.currentTarget.href)); } }}>{t("Réserver")} <ArrowRight size={14} aria-hidden="true" /></Link></article>)}</div></details>)}</div>}
+    {!grouped.length ? <EmptyState>{t("Aucun créneau disponible sur cet horizon.")}</EmptyState> : <div className="available-slots-days">{grouped.map(([date, daySlots], index) => <details className="available-day" key={date} open={index === 0}><summary className="available-day-heading"><div className="available-day-date"><span>{formatDay(date, { weekday: "short" })}</span><strong>{formatDay(date, { day: "numeric", month: "long" })}</strong></div><span className="available-day-count">{daySlots.length} {t(daySlots.length > 1 ? "créneaux" : "créneau")}</span><ChevronDown size={17} aria-hidden="true" /></summary><div className="available-slot-grid">{daySlots.map((slot) => <article className={`available-slot-card slot-${slot.state}`} key={`${slot.organizationId}-${slot.date}-${slot.start}-${slot.doctorId}`}><div className="available-slot-time"><Clock3 size={16} aria-hidden="true" /><strong>{slot.start}</strong><span>– {slot.end}</span></div><div className="available-slot-details">{availableDoctors.length > 1 && <span><UserRound size={14} aria-hidden="true" />{slot.doctorName}</span>}{contexts.length > 1 && <span><MapPin size={14} aria-hidden="true" />{slot.organizationName}</span>}<span><MapPin size={14} aria-hidden="true" />{slot.roomName}{slot.additionalRooms.length > 0 && <small className="available-room-count">+{slot.additionalRooms.length} {t(slot.additionalRooms.length === 1 ? "salle disponible" : "salles disponibles")}</small>}</span></div>{slot.state === "available" ? <Link className="available-slot-action" href={`${href}?nouveau=1&jour=${slot.date}&debut=${slot.start}&fin=${slot.end}&medecin=${slot.doctorId}&etablissement=${slot.organizationId}`} onClick={(event) => { if (slot.organizationId !== getAuthSession()?.user.organizationId) { event.preventDefault(); void switchAuthOrganization(apiBase, slot.organizationId).then(() => window.location.assign(event.currentTarget.href)); } }}>{t("Réserver")} <ArrowRight size={14} aria-hidden="true" /></Link> : <span className="available-slot-status">{t(slot.stateLabel ?? "Indisponible")}</span>}</article>)}</div></details>)}</div>}
   </section>;
 }
 

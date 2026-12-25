@@ -13,6 +13,7 @@ type Activity = {
   kind: Kind; organizationId: string | null; day: number | null;
   total: number; recent: number; previous: number; undated: number; latest: Date | null;
 };
+type ReservationBreakdown = { organizationId: string; organizationName: string; doctorId: string; doctorName: string; type: string; total: number; recent: number };
 
 // Calendar days in UTC, comparing today's partial interval to the same elapsed
 // time on the last day of the previous period. Prisma stores timestamps in UTC.
@@ -101,6 +102,17 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
       (count(DISTINCT m."userId") FILTER (WHERE m.role = 'ADMIN'))::float8 AS admins
     FROM "Organization" o LEFT JOIN "OrganizationMember" m ON m."organizationId" = o.id AND m.active
     GROUP BY o.id ORDER BY o.name, o.id`;
+  const reservationBreakdown = await tx.$queryRaw<ReservationBreakdown[]>`
+    SELECT a."organizationId", o.name AS "organizationName", a."doctorId",
+      concat_ws(' ', u."firstName", u."lastName") AS "doctorName", a.type::text AS type,
+      count(*)::float8 AS total,
+      (count(*) FILTER (WHERE a."createdAt" BETWEEN ${start} AND ${asOf}))::float8 AS recent
+    FROM "Appointment" a
+    JOIN "Organization" o ON o.id = a."organizationId"
+    JOIN "Doctor" d ON d.id = a."doctorId"
+    JOIN "User" u ON u.id = d."userId"
+    WHERE a."createdAt" IS NULL OR a."createdAt" <= ${asOf}
+    GROUP BY a."organizationId", o.name, a."doctorId", u."firstName", u."lastName", a.type`;
 
   const history = Array.from({ length: days * 2 }, (_, index) => ({
     date: new Date(+previousStart + index * dayMs).toISOString().slice(0, 10),
@@ -133,7 +145,7 @@ async function readActivity(tx: Prisma.TransactionClient, period: ReturnType<typ
   });
   return {
     ...period, accounts, patients, history, organizations: [...byId.values()],
-    volumes: { ...volumes, documents: tracked ? volumes.documents : null }, undated, failedEmails,
+    volumes: { ...volumes, documents: tracked ? volumes.documents : null }, undated, failedEmails, reservationBreakdown,
   };
 }
 
